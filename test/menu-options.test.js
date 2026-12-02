@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  prepareItems,
+  requestHash,
+} from '../src/modules/orders/order.service.js';
+import { schemas, menuOptionsSchema } from '../src/shared/validation.js';
+const ids = [
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333',
+  '44444444-4444-4444-8444-444444444444',
+];
+const [menuId, variantId, addonId, ingredientId] = ids;
+function mock({ inherit = false, available = true, foreign = false } = {}) {
+  return {
+    async query(sql) {
+      if (sql.includes('FROM menu_items'))
+        return {
+          rows: [
+            {
+              id: menuId,
+              name: 'Rice',
+              price_cents: 10000,
+              available: true,
+              archived: false,
+              service_prices: { takeaway: 12000 },
+            },
+          ],
+        };
+      if (sql.includes('FROM menu_item_options'))
+        return {
+          rows: [
+            {
+              id: variantId,
+              menu_item_id: menuId,
+              kind: 'variant',
+              name: 'Large',
+              price_cents: 15000,
+              available,
+              service_prices: { delivery: 16000 },
+              inherit_recipe: inherit,
+            },
+            {
+              id: addonId,
+              menu_item_id: foreign ? ingredientId : menuId,
+              kind: 'add_on',
+              name: 'Extra',
+              price_cents: 2000,
+              available: true,
+            },
+          ],
+        };
+      if (sql.includes('FROM menu_option_recipes'))
+        return {
+          rows: [
+            {
+              option_id: variantId,
+              inventory_id: ingredientId,
+              quantity: '4.125',
+            },
+            {
+              option_id: addonId,
+              inventory_id: ingredientId,
+              quantity: '0.375',
+            },
+          ],
+        };
+      if (sql.includes('FROM recipes'))
+        return {
+          rows: [
+            {
+              menu_item_id: menuId,
+              inventory_id: ingredientId,
+              quantity: '2.000',
+            },
+          ],
+        };
+      throw Error(sql);
+    },
+  };
+}
+test('service prices and variant replacement recipes combine add-ons in one stock snapshot', async () => {
+  const result = await prepareItems(
+    mock(),
+    [{ menuItemId: menuId, quantity: 2, variantId, addOnIds: [addonId] }],
+    'delivery'
+  );
+  assert.equal(result.items[0].unitPriceCents, 18000);
+  assert.equal(result.items[0].name, 'Rice (Large, Extra)');
+  assert.equal(result.items[0].variant.priceCents, 16000);
+  assert.deepEqual(result.items[0].stock, [
+    { inventoryId: ingredientId, quantity: 9 },
+  ]);
+  assert.equal(result.quantities.get(ingredientId), 9000);
+});
+test('inherited variant recipe keeps base ingredients while default variant price ignores base service price', async () => {
+  const result = await prepareItems(
+    mock({ inherit: true }),
+    [
+      { menuItemId: menuId, quantity: 1, variantId, addOnIds: [addonId] },
+      { menuItemId: menuId, quantity: 1 },
+    ],
+    'takeaway'
+  );
+  assert.equal(result.items[0].unitPriceCents, 17000);
+  assert.equal(result.items[1].unitPriceCents, 12000);
+  assert.equal(result.quantities.get(ingredientId), 4375);
+});
+test('unavailable and foreign options fail before stock or orders are written', async () => {
+  await assert.rejects(
+    () =>
+      prepareItems(mock({ available: false }), [
+        { menuItemId: menuId, quantity: 1, variantId },
+      ]),
+    /unavailable/
+  );
+  await assert.rejects(
+    () =>
+      prepareItems(mock({ foreign: true }), [
+        { menuItemId: menuId, quantity: 1, addOnIds: [addonId] },
+      ]),
+    /does not belong/
+  );
+});
+test('choice validation rejects duplicate extras and price injection; empty choices retain legacy replay hash', () => {
+  const original = {
+    type: 'takeaway',
+    notes: '',
+    discountCents: 0,
+    items: [{ menuItemId: menuId, quantity: 1, notes: '' }],
+    idempotencyKey: menuId,
+  };
+  const withOptions = schemas.order.parse(original);
+  assert.equal(
+    requestHash(withOptions),
+    createHash('sha256').update(JSON.stringify(original)).digest('hex')
+  );
+  assert.equal(
+    requestHash(withOptions),
+    requestHash({
+      ...withOptions,
+      items: [{ ...withOptions.items[0], variantId: null, addOnIds: [] }],
+    })
+  );
+  assert.equal(
+    schemas.order.safeParse({
+      ...original,
+      items: [
+        { menuItemId: menuId, quantity: 1, addOnIds: [addonId, addonId] },
+      ],
+    }).success,
+    false
+  );
+  assert.equal(
+    schemas.order.safeParse({
+      ...original,
+      items: [
+        { menuItemId: menuId, quantity: 1, variantId, basePriceCents: 1 },
+      ],
+    }).success,
+    false
+  );
+  assert.deepEqual(
+    schemas.append.parse({
+      items: [
+        {
+          menuItemId: menuId,
+          quantity: 1,
+          addOnIds: [variantId, addonId].reverse(),
+        },
+      ],
+    }).items[0].addOnIds,
+    [variantId, addonId].sort()
+  );
+});
+test('menu configuration requires unique option names, inventory rows and supported prices', () => {
+  const base = {
+    shortCode: ' rice_1 ',
+    servicePrices: { takeaway: 10000 },
+    variants: [
+      { name: 'Large', priceCents: 12000, available: true, recipe: null },
+    ],
+    addOns: [],
+  };
+  assert.equal(menuOptionsSchema.parse(base).shortCode, 'RICE_1');
+  for (const changed of [
+    {
+      ...base,
+      variants: [...base.variants, { ...base.variants[0], name: 'large' }],
+    },
+    { ...base, servicePrices: { takeaway: 1.1 } },
+    {
+      ...base,
+      addOns: [
+        {
+          name: 'Extra',
+          priceCents: 10,
+          available: true,
+          recipe: [
+            { inventoryId: ingredientId, quantity: 1 },
+            { inventoryId: ingredientId, quantity: 2 },
+          ],
+        },
+      ],
+    },
+  ])
+    assert.equal(menuOptionsSchema.safeParse(changed).success, false);
+});

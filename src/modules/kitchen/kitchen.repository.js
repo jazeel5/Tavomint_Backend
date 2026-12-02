@@ -1,0 +1,105 @@
+import { pool } from '../../db/pool.js';
+import { assert } from '../../shared/domain.js';
+// Shared by the queue and header counts. A ticket follows its current bill
+// allocation after splitting/merging, rather than only its original order.
+export const activeKotPredicate = `(k.status IN ('open','preparing') AND EXISTS(
+  SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
+  JOIN orders bill ON bill.id=line.order_id
+  WHERE m.ticket_id=k.id AND bill.status NOT IN ('cancelled','merged')
+) OR k.status='ready' AND EXISTS(
+  SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
+  JOIN orders bill ON bill.id=line.order_id
+  WHERE m.ticket_id=k.id AND bill.payment_status='unpaid'
+    AND bill.status IN ('open','preparing','ready')
+))`;
+function kotFilter({ orderIds, ticketId, status } = {}) {
+  const params = [],
+    where = [];
+  if (orderIds) {
+    params.push(orderIds);
+    where.push(
+      `k.id IN (
+        SELECT original.id FROM kot_tickets original WHERE original.order_id=ANY($${params.length}::uuid[])
+        UNION
+        SELECT member.ticket_id FROM order_items line JOIN kot_items member ON member.order_item_id=line.id WHERE line.order_id=ANY($${params.length}::uuid[])
+      )`
+    );
+  }
+  if (ticketId) {
+    params.push(ticketId);
+    where.push(`k.id=$${params.length}`);
+  }
+  if (status === 'active') where.push(activeKotPredicate);
+  else if (status && status !== 'all') {
+    params.push(status);
+    where.push(`k.status=$${params.length}`);
+  }
+  return { params, where: where.length ? 'WHERE ' + where.join(' AND ') : '' };
+}
+export async function getKots(db = pool, filters = {}) {
+  if (filters.orderIds && !filters.orderIds.length) return [];
+  const { params, where } = kotFilter(filters);
+  const direction = filters.newestFirst ? 'DESC' : 'ASC';
+  let pagination = '';
+  if (filters.limit !== undefined) {
+    params.push(filters.limit, filters.offset || 0);
+    pagination = ` LIMIT $${params.length - 1} OFFSET $${params.length}`;
+  }
+  const { rows } = await db.query(
+    `SELECT k.id,k.number,k.order_id AS "orderId",o.number AS "orderNumber",k.status,k.table_name AS "tableName",k.type,k.notes,o.assigned_to_name AS "assignedToName",k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.created_by_name AS "createdByName",k.legacy,
+    COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'billId',i.order_id,'billNumber',bill.number,'billStatus',bill.status) ORDER BY i.created_at,i.id) FROM kot_items ki JOIN order_items i ON i.id=ki.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE ki.ticket_id=k.id),'[]'::json) AS items
+    FROM kot_tickets k JOIN orders o ON o.id=k.order_id ${where} ORDER BY k.created_at ${direction},k.number ${direction}${pagination}`,
+    params
+  );
+  return rows.map((r) => ({
+    ...r,
+    number: Number(r.number),
+    orderNumber: Number(r.orderNumber),
+  }));
+}
+export async function getKotPage(db, { status, page, pageSize }) {
+  const { params, where } = kotFilter({ status });
+  const total = Number(
+    (await db.query(`SELECT count(*) FROM kot_tickets k ${where}`, params))
+      .rows[0].count
+  );
+  const items = await getKots(db, {
+    status,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
+    newestFirst: ['all', 'ready', 'cancelled'].includes(status),
+  });
+  return {
+    items,
+    page,
+    pageSize,
+    total,
+    totalPages: Math.ceil(total / pageSize),
+  };
+}
+export async function createKot(db, order, itemIds, user) {
+  assert(itemIds.length, 400, 'A kitchen ticket requires items.');
+  const result = await db.query(
+    'INSERT INTO kot_tickets(order_id,table_name,type,notes,created_by,created_by_name) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,number',
+    [order.id, order.table_name, order.type, order.notes, user.id, user.name]
+  );
+  const ticket = result.rows[0];
+  await db.query(
+    'INSERT INTO kot_items(ticket_id,order_item_id) SELECT $1,unnest($2::uuid[])',
+    [ticket.id, itemIds]
+  );
+  return { ...ticket, number: Number(ticket.number) };
+}
+export async function syncOrderFromKots(db, orderId) {
+  const { rows } = await db.query(
+    "SELECT count(*) FILTER(WHERE status='open')::integer AS opened,count(*) FILTER(WHERE status='preparing')::integer AS preparing,count(*) FILTER(WHERE status='ready')::integer AS ready FROM (SELECT DISTINCT k.id,k.status FROM kot_tickets k JOIN kot_items m ON m.ticket_id=k.id JOIN order_items i ON i.id=m.order_item_id WHERE i.order_id=$1) tickets",
+    [orderId]
+  );
+  const counts = rows[0],
+    status = counts.opened ? 'open' : counts.preparing ? 'preparing' : 'ready';
+  await db.query(
+    "UPDATE orders SET status=$1,updated_at=now() WHERE id=$2 AND payment_status='unpaid' AND status IN ('open','preparing','ready')",
+    [status, orderId]
+  );
+  return status;
+}

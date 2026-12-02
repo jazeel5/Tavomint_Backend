@@ -1,0 +1,443 @@
+import { z } from 'zod';
+export const id = z.uuid({ error: 'Choose a valid record.' });
+const name = z
+  .string()
+  .trim()
+  .min(1, 'Enter a name.')
+  .max(120, 'Use at most 120 characters.');
+const text = z.string().trim().max(1000);
+const cents = z.number().int().min(0).max(10000000);
+const quantity = z
+  .number()
+  .min(0)
+  .max(10000000)
+  .refine(
+    (v) => Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-6,
+    'Use at most three decimal places.'
+  );
+export const recipeSchema = z
+  .array(
+    z
+      .object({ inventoryId: id, quantity: quantity.refine((v) => v > 0) })
+      .strict()
+  )
+  .max(50)
+  .refine(
+    (v) => new Set(v.map((r) => r.inventoryId)).size === v.length,
+    'An ingredient can appear only once in a recipe.'
+  );
+export const servicePricesSchema = z
+  .object({
+    dine_in: cents.optional(),
+    takeaway: cents.optional(),
+    delivery: cents.optional(),
+  })
+  .strict();
+export const menuOptionsSchema = z
+  .object({
+    shortCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9_-]{1,24}$/)
+      .nullable(),
+    servicePrices: servicePricesSchema,
+    variants: z
+      .array(
+        z
+          .object({
+            id: id.optional(),
+            name,
+            priceCents: cents,
+            available: z.boolean(),
+            servicePrices: servicePricesSchema.default({}),
+            recipe: recipeSchema.nullable().default(null),
+          })
+          .strict()
+      )
+      .max(30),
+    addOns: z
+      .array(
+        z
+          .object({
+            id: id.optional(),
+            name,
+            priceCents: cents,
+            available: z.boolean(),
+            recipe: recipeSchema.default([]),
+          })
+          .strict()
+      )
+      .max(30),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    for (const key of ['variants', 'addOns']) {
+      const options = v[key];
+      if (
+        new Set(options.map((o) => o.name.toLowerCase())).size !==
+        options.length
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'Option names must be unique.',
+        });
+    }
+    const ids = [...v.variants, ...v.addOns].map((o) => o.id).filter(Boolean);
+    if (new Set(ids).size !== ids.length)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Each option ID may occur only once.',
+      });
+  });
+const existingPassword = z
+  .string()
+  .min(1)
+  .max(72)
+  .refine(
+    (v) => Buffer.byteLength(v, 'utf8') <= 72,
+    'Password must use at most 72 UTF-8 bytes.'
+  );
+const password = existingPassword.refine(
+  (v) => v.trim().length >= 12,
+  'Password must contain at least 12 characters, excluding surrounding spaces.'
+);
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(200, 'Use at most 200 characters for an email address.')
+  .email('Enter a valid email address.');
+export const optionalEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(200, 'Use at most 200 characters for an email address.')
+  .refine(
+    (value) => value === '' || email.safeParse(value).success,
+    'Enter a valid email address or leave it blank.'
+  );
+export const phoneSchema = z
+  .string()
+  .trim()
+  .max(30, 'Use at most 30 characters for a phone number.')
+  .refine((value) => {
+    if (!value) return true;
+    const digits = value.replace(/\D/g, '');
+    return (
+      /^\+?[\d ().-]+$/.test(value) && digits.length >= 7 && digits.length <= 15
+    );
+  }, 'Enter a phone number with 7–15 digits, or leave it blank.');
+const couponCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(
+    /^[A-Z0-9_-]{2,32}$/,
+    'Use 2–32 letters, numbers, underscores or hyphens.'
+  );
+const revision = z.number().int().min(1).max(2147483647);
+export const schemas = {
+  login: z.object({ email, password: existingPassword }).strict(),
+  password: z
+    .object({ currentPassword: existingPassword, newPassword: password })
+    .strict()
+    .refine((value) => value.newPassword !== value.currentPassword, {
+      path: ['newPassword'],
+      message: 'Choose a different password from your current password.',
+    }),
+  category: z
+    .object({ name, color: z.string().regex(/^#[0-9a-fA-F]{6}$/) })
+    .strict(),
+  menu: z
+    .object({
+      categoryId: id,
+      name,
+      description: text.default(''),
+      priceCents: cents,
+      isVeg: z.boolean(),
+      available: z.boolean(),
+      emoji: z.string().trim().min(1, 'Choose an item icon.').max(24),
+      recipe: recipeSchema.default([]),
+    })
+    .strict(),
+  availability: z.object({ available: z.boolean() }).strict(),
+  table: z
+    .object({
+      name,
+      area: name,
+      seats: z.number().int().min(1).max(100),
+      assignedTo: id.nullish(),
+    })
+    .strict(),
+  customer: z
+    .object({
+      name,
+      phone: phoneSchema.default(''),
+      email: optionalEmailSchema.default(''),
+      address: text.optional(),
+      notes: text.optional(),
+    })
+    .strict(),
+  inventory: z
+    .object({
+      name,
+      unit: z.string().trim().min(1).max(24),
+      quantity,
+      lowStockThreshold: quantity,
+      costCents: cents,
+    })
+    .strict(),
+  inventoryUpdate: z
+    .object({
+      name,
+      unit: z.string().trim().min(1).max(24),
+      lowStockThreshold: quantity,
+      costCents: cents,
+    })
+    .strict(),
+  adjustment: z
+    .object({
+      quantity: z
+        .number()
+        .min(-10000000)
+        .max(10000000)
+        .refine(
+          (v) => v !== 0 && Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-6,
+          'Use a nonzero quantity with at most three decimals.'
+        ),
+      reason: z.string().trim().min(3).max(500),
+    })
+    .strict(),
+  settings: z
+    .object({
+      restaurantName: name,
+      address: text,
+      phone: phoneSchema,
+      gstNumber: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(
+          /^(?:[A-Z0-9]{15})?$/,
+          'Enter a 15-character GST number or leave it blank.'
+        ),
+      currency: z.literal('INR'),
+      taxRateBps: z.number().int().min(0).max(10000),
+    })
+    .strict(),
+  status: z.object({ status: z.enum(['preparing', 'ready']) }).strict(),
+  payments: z
+    .object({
+      payments: z
+        .array(
+          z
+            .object({
+              method: z.enum(['cash', 'card', 'upi', 'bank']),
+              amountCents: z.number().int().min(0).max(2147483647),
+            })
+            .strict()
+        )
+        .min(1)
+        .max(10),
+    })
+    .strict(),
+  reason: z.object({ reason: z.string().trim().min(3).max(500) }).strict(),
+  transfer: z.object({ tableId: id }).strict(),
+  staff: z
+    .object({
+      name,
+      email,
+      password,
+      role: z.enum(['admin', 'manager', 'cashier', 'kitchen', 'waiter']),
+    })
+    .strict(),
+  staffUpdate: z
+    .object({
+      name,
+      role: z.enum(['admin', 'manager', 'cashier', 'kitchen', 'waiter']),
+      active: z.boolean(),
+    })
+    .strict(),
+};
+const items = z
+  .array(
+    z
+      .object({
+        menuItemId: id,
+        variantId: id.nullish(),
+        addOnIds: z
+          .array(id)
+          .max(30)
+          .default([])
+          .refine(
+            (v) => new Set(v).size === v.length,
+            'Select each add-on only once.'
+          )
+          .transform((v) => [...v].sort()),
+        quantity: z.number().int().min(1).max(99),
+        notes: text.default(''),
+      })
+      .strict()
+  )
+  .min(1)
+  .max(100);
+schemas.order = z
+  .object({
+    type: z.enum(['dine_in', 'takeaway', 'delivery']),
+    tableId: id.nullish(),
+    customerId: id.nullish(),
+    assignedTo: id.nullish(),
+    couponCode: couponCode.optional(),
+    notes: text.default(''),
+    discountCents: cents.default(0),
+    items,
+    idempotencyKey: id,
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.type === 'dine_in' && !v.tableId)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Choose a table for dine-in.',
+        path: ['tableId'],
+      });
+    if (v.type !== 'dine_in' && v.tableId)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Only dine-in orders can use a table.',
+        path: ['tableId'],
+      });
+    if (v.couponCode && v.discountCents > 0)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Use either a coupon or a manual discount.',
+        path: ['discountCents'],
+      });
+  });
+schemas.append = z.object({ items, idempotencyKey: id.optional() }).strict();
+const draftFields = {
+  label: z.string().trim().max(120).default(''),
+  type: z.enum(['dine_in', 'takeaway', 'delivery']),
+  tableId: id.nullish(),
+  customerId: id.nullish(),
+  assignedTo: id.nullish(),
+  couponCode: couponCode.optional(),
+  notes: text.default(''),
+  discountCents: cents.default(0),
+  items: z.array(items.element).max(100),
+};
+function validateDraftChoices(value, ctx) {
+  if (value.type !== 'dine_in' && value.tableId)
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Only dine-in orders can use a table.',
+      path: ['tableId'],
+    });
+  if (value.couponCode && value.discountCents > 0)
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Use either a coupon or a manual discount.',
+      path: ['discountCents'],
+    });
+}
+schemas.draft = z
+  .object({ ...draftFields, idempotencyKey: id })
+  .strict()
+  .superRefine(validateDraftChoices);
+schemas.draftUpdate = z
+  .object({ ...draftFields, revision })
+  .strict()
+  .superRefine(validateDraftChoices);
+schemas.revision = z.object({ revision }).strict();
+schemas.metadata = z
+  .object({
+    customerId: id.nullish(),
+    assignedTo: id.nullish(),
+    notes: text.optional(),
+  })
+  .strict()
+  .refine(
+    (v) => Object.keys(v).length > 0,
+    'Provide at least one field to update.'
+  );
+schemas.discount = z
+  .object({ discountCents: cents, reason: z.string().trim().min(3).max(500) })
+  .strict();
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine(
+    (v) =>
+      !v.startsWith('0000-') &&
+      !Number.isNaN(Date.parse(v)) &&
+      new Date(v).toISOString().slice(0, 10) === v,
+    'Use a valid calendar date.'
+  );
+schemas.history = z
+  .object({
+    page: z
+      .union([z.number(), z.string().regex(/^[1-9]\d*$/)])
+      .pipe(z.coerce.number().int().min(1).max(10000000))
+      .default(1),
+    pageSize: z
+      .union([z.number(), z.string().regex(/^[1-9]\d*$/)])
+      .pipe(z.coerce.number().int().min(1).max(100))
+      .default(20),
+    search: z.string().trim().max(200).optional(),
+    from: day.optional(),
+    to: day.optional(),
+    type: z.enum(['dine_in', 'takeaway', 'delivery']).optional(),
+    paymentStatus: z.enum(['unpaid', 'paid', 'refunded']).optional(),
+    status: z
+      .enum([
+        'all',
+        'active',
+        'open',
+        'preparing',
+        'ready',
+        'completed',
+        'cancelled',
+        'merged',
+      ])
+      .optional(),
+    assignedTo: z.union([id, z.literal('unassigned')]).optional(),
+  })
+  .strict()
+  .refine(
+    (v) => !v.from || !v.to || v.from <= v.to,
+    'Start date must not be after end date.'
+  );
+export function parse(schema, body) {
+  return schema.parse(body);
+}
+
+schemas.splitBill = z
+  .object({
+    itemIds: z
+      .array(id)
+      .min(1)
+      .max(499)
+      .refine(
+        (values) => new Set(values).size === values.length,
+        'Select each item only once.'
+      ),
+    reason: z.string().trim().min(3).max(500),
+    idempotencyKey: id,
+  })
+  .strict();
+schemas.mergeBills = z
+  .object({
+    sourceOrderIds: z
+      .array(id)
+      .min(1)
+      .max(20)
+      .refine(
+        (values) => new Set(values).size === values.length,
+        'Select each bill only once.'
+      ),
+    reason: z.string().trim().min(3).max(500),
+    idempotencyKey: id,
+  })
+  .strict();

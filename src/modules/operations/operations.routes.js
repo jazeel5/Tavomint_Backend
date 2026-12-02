@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { reservationsRouter } from './reservations.routes.js';
+import { purchasingRouter } from './purchasing.routes.js';
+import { expensesRouter } from './expenses.routes.js';
+import { couponsRouter } from './coupons.routes.js';
+export const operationsRouter = Router();
+operationsRouter.use(reservationsRouter);
+operationsRouter.use(purchasingRouter);
+operationsRouter.use(expensesRouter);
+operationsRouter.use(couponsRouter);
+export { operationsSchemas } from './operations.schemas.js';
+export * from './operations.domain.js';
+export { applyCoupon, consumeCoupon } from './coupons.routes.js';

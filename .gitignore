@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.log
+.local/
+backups/
+.DS_Store
+*.tsbuildinfo
+playwright-report/
+test-results/
+.npm-cache/
+.git_old/
+.get_old/

@@ -1,0 +1,54 @@
+import { Router } from 'express';
+import {
+  authRouter,
+  csrfProtection,
+  requireAuth,
+} from './modules/auth/auth.js';
+import { catalogRouter } from './modules/catalog/catalog.routes.js';
+import { ordersRouter } from './modules/orders/orders.routes.js';
+import { adminRouter } from './modules/admin/admin.routes.js';
+import { draftsRouter } from './modules/orders/drafts.routes.js';
+import { kitchenRouter } from './modules/kitchen/kitchen.routes.js';
+import { operationsRouter } from './modules/operations/operations.routes.js';
+import { addonsRouter } from './modules/addons/addons.routes.js';
+import {
+  guestPublicRouter,
+  guestStaffRouter,
+} from './modules/guest/guest.routes.js';
+import { cashReportsRouter } from './modules/cash/cash.routes.js';
+import { menuOptionsRouter } from './modules/catalog/menu-options.routes.js';
+import { salesRouter } from './modules/sales/sales.routes.js';
+import { payrollRouter } from './modules/payroll/payroll.routes.js';
+import { customerAccountsRouter } from './modules/customer-accounts/customer-accounts.routes.js';
+import { serviceRouter } from './modules/service/service.routes.js';
+
+export const apiRouter = Router();
+apiRouter.use('/guest', guestPublicRouter);
+apiRouter.use('/', csrfProtection);
+apiRouter.use('/auth', authRouter);
+// Every staff route below this boundary requires a current, active session.
+apiRouter.use(requireAuth);
+export const staffRouteGroups = [
+  { name: 'service', path: '/', router: serviceRouter },
+  { name: 'catalog', path: '/', router: catalogRouter },
+  { name: 'orders', path: '/orders', router: ordersRouter },
+  { name: 'drafts', path: '/drafts', router: draftsRouter },
+  { name: 'kitchen', path: '/kots', router: kitchenRouter },
+  { name: 'admin', path: '/', router: adminRouter },
+  { name: 'operations', path: '/', router: operationsRouter },
+  { name: 'addons', path: '/', router: addonsRouter },
+  { name: 'guest management', path: '/', router: guestStaffRouter },
+  { name: 'cash', path: '/', router: cashReportsRouter },
+  { name: 'menu options', path: '/', router: menuOptionsRouter },
+  { name: 'sales', path: '/', router: salesRouter },
+  { name: 'payroll', path: '/', router: payrollRouter },
+  { name: 'customer accounts', path: '/', router: customerAccountsRouter },
+];
+for (const { path, router } of staffRouteGroups) apiRouter.use(path, router);
+export const publicRouteGroups = [
+  { name: 'guest ordering', path: '/guest', router: guestPublicRouter },
+  { name: 'authentication', path: '/auth', router: authRouter },
+];
+apiRouter.use('/', (req, res) =>
+  res.status(404).json({ error: { message: 'API route not found.' } })
+);
