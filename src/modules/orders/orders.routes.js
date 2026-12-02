@@ -30,9 +30,11 @@ import {
   requestHash,
 } from './order.service.js';
 import { renderEBill } from './e-bill.js';
+import { getPrintSettings } from '../printing/printing.repository.js';
 import { splitBill, mergeBills } from './bill.service.js';
 import { preserveTaxAdjustment } from './bill-math.js';
 import { cancelUnpaidOrder } from './cancellation.service.js';
+import { amendOrderItems } from './amendment.service.js';
 export const ordersRouter = Router();
 ordersRouter.get('/', async (req, res) => {
   const status = req.query.status || 'active';
@@ -86,9 +88,9 @@ ordersRouter.get('/:id/e-bill', serve, async (req, res) => {
     );
   res.set(
     'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   );
-  res.type('html').send(renderEBill(order, settings));
+  res.type('html').send(renderEBill(order, settings, await getPrintSettings()));
 });
 ordersRouter.post('/', serve, async (req, res) => {
   const v = parse(schemas.order, req.body);
@@ -172,7 +174,7 @@ ordersRouter.patch('/:id/discount', operate, async (req, res) => {
     );
     const items = (
       await db.query(
-        'SELECT quantity,unit_price_cents AS "unitPriceCents" FROM order_items WHERE order_id=$1',
+        'SELECT quantity,unit_price_cents AS "unitPriceCents" FROM order_items WHERE order_id=$1 AND voided_at IS NULL',
         [orderId]
       )
     ).rows;
@@ -181,6 +183,9 @@ ordersRouter.patch('/:id/discount', operate, async (req, res) => {
       'UPDATE orders SET discount_cents=$1,tax_cents=$2,total_cents=$3,tax_adjustment_cents=0,updated_at=now() WHERE id=$4',
       [totals.discountCents, totals.taxCents, totals.totalCents, orderId]
     );
+    const { invalidateOrderPrints } =
+      await import('../printing/printing.repository.js');
+    await invalidateOrderPrints(db, orderId);
     await recordOrderAction(db, req.user, orderId, 'order.discount_updated', {
       fromCents: order.discount_cents,
       toCents: v.discountCents,
@@ -201,7 +206,7 @@ ordersRouter.patch(
       assertActive(order);
       assertStatusTransition(order.status, v.status);
       const shared = await db.query(
-        'SELECT 1 FROM kot_items selected JOIN order_items own ON own.id=selected.order_item_id JOIN kot_items other ON other.ticket_id=selected.ticket_id JOIN order_items peer ON peer.id=other.order_item_id WHERE own.order_id=$1 AND peer.order_id<>$1 LIMIT 1',
+        'SELECT 1 FROM kot_items selected JOIN order_items own ON own.id=selected.order_item_id JOIN kot_items other ON other.ticket_id=selected.ticket_id JOIN order_items peer ON peer.id=other.order_item_id WHERE own.order_id=$1 AND own.voided_at IS NULL AND peer.voided_at IS NULL AND peer.order_id<>$1 LIMIT 1',
         [orderId]
       );
       assert(
@@ -212,7 +217,7 @@ ordersRouter.patch(
       const from = v.status === 'preparing' ? 'open' : 'preparing';
       const tickets = (
         await db.query(
-          'UPDATE kot_tickets k SET status=$1,updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=k.id AND i.order_id=$2) AND k.status=$3 RETURNING id,number',
+          'UPDATE kot_tickets k SET status=$1,updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=k.id AND i.order_id=$2 AND i.voided_at IS NULL) AND k.status=$3 RETURNING id,number',
           [v.status, orderId, from]
         )
       ).rows;
@@ -357,7 +362,7 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
     const { items, quantities } = await prepareItems(db, v.items, order.type);
     const existing = (
       await db.query(
-        'SELECT quantity,unit_price_cents AS "unitPriceCents" FROM order_items WHERE order_id=$1',
+        'SELECT quantity,unit_price_cents AS "unitPriceCents" FROM order_items WHERE order_id=$1 AND voided_at IS NULL',
         [orderId]
       )
     ).rows;
@@ -395,6 +400,14 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
     return getOrder(orderId, db);
   });
   res.json(result);
+});
+
+ordersRouter.post('/:id/amend-items', serve, async (req, res) => {
+  const orderId = parse(id, req.params.id),
+    input = parse(schemas.amendItems, req.body);
+  res.json(
+    await transaction((db) => amendOrderItems(db, orderId, input, req.user))
+  );
 });
 
 ordersRouter.post('/:id/split', operate, async (req, res) => {

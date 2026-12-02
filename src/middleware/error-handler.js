@@ -27,6 +27,10 @@ export function errorHandler(error, req, res, next) {
     return res.status(error.status).json({
       error: {
         message: error.message,
+        ...(typeof error.publicCode === 'string' &&
+        /^[A-Z_]{1,64}$/.test(error.publicCode)
+          ? { code: error.publicCode }
+          : {}),
         ...(error.details ? { details: error.details } : {}),
       },
     });

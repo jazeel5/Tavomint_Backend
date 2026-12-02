@@ -1,0 +1,26 @@
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 22 or newer from https://nodejs.org/, then reopen PowerShell.' }
+$NodeVersion = & node --version
+$NodeMajor = [int](($NodeVersion -replace '^v', '').Split('.')[0])
+if ($NodeMajor -lt 22) { throw 'Node.js 22 or newer is required.' }
+& npm.cmd ci --ignore-scripts --no-audit --no-fund
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+& npx.cmd playwright install chromium
+if ($LASTEXITCODE -ne 0) { throw 'Chromium installation failed.' }
+if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example' -Destination '.env' }
+$StateDirectory = Join-Path $env:LOCALAPPDATA 'Tavomint\PrintAgent'
+New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
+$CurrentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+foreach ($PrivatePath in @((Join-Path $PSScriptRoot '.env'), $StateDirectory)) {
+    $Permissions = if (Test-Path -LiteralPath $PrivatePath -PathType Container) { '(OI)(CI)F' } else { 'F' }
+    & icacls.exe $PrivatePath /inheritance:r /grant:r "*$($CurrentSid):$Permissions" "*S-1-5-18:$Permissions" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to $PrivatePath. Review its Security properties before adding the service key." }
+}
+Write-Host ''
+Write-Host 'Installed. Edit the .env file now:'
+Write-Host '1. Paste your PRINT_AGENT_TOKEN from Tavomint printer settings.'
+Write-Host '2. Enter the KOT printer LAN IP in KOT_PRINTER_HOST.'
+Write-Host '3. Enter the bill printer LAN IP in BILL_PRINTER_HOST.'
+Write-Host '4. Save, close Notepad, then run .\Start.ps1.'
+Start-Process notepad.exe -ArgumentList ('"' + (Join-Path $PSScriptRoot '.env') + '"')

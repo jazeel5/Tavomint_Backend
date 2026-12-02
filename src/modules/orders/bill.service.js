@@ -43,6 +43,7 @@ function snapshot(order) {
     notes: order.notes,
     couponCode: order.couponCode,
     items: order.items,
+    removedItems: order.removedItems,
   };
 }
 async function replay(db, orderId, key, action, hash) {
@@ -128,7 +129,7 @@ export async function splitBill(db, sourceId, input, user) {
   noLoyalty(source);
   const lines = (
     await db.query(
-      'SELECT * FROM order_items WHERE order_id=$1 ORDER BY id FOR UPDATE',
+      'SELECT * FROM order_items WHERE order_id=$1 AND voided_at IS NULL ORDER BY id FOR UPDATE',
       [sourceId]
     )
   ).rows;
@@ -197,6 +198,9 @@ export async function splitBill(db, sourceId, input, user) {
     [child.id, input.itemIds]
   );
   await updateTotals(db, sourceId, allocation.source);
+  const { invalidateOrderPrints } =
+    await import('../printing/printing.repository.js');
+  await invalidateOrderPrints(db, sourceId);
   await syncOrderFromKots(db, sourceId);
   await syncOrderFromKots(db, child.id);
   await db.query(
@@ -266,7 +270,7 @@ export async function mergeBills(db, targetId, input, user) {
   const count = Number(
     (
       await db.query(
-        'SELECT count(*) AS count FROM order_items WHERE order_id=ANY($1::uuid[])',
+        'SELECT count(*) AS count FROM order_items WHERE order_id=ANY($1::uuid[]) AND voided_at IS NULL',
         [[targetId, ...input.sourceOrderIds]]
       )
     ).rows[0].count
@@ -277,6 +281,8 @@ export async function mergeBills(db, targetId, input, user) {
     'A merged bill can contain at most 500 item lines.'
   );
   const originalTarget = snapshot(await getOrder(targetId, db));
+  const { invalidateOrderPrints } =
+    await import('../printing/printing.repository.js');
   const originalSources = [];
   for (const source of sources) {
     const before = snapshot(await getOrder(source.id, db));
@@ -286,14 +292,15 @@ export async function mergeBills(db, targetId, input, user) {
       [targetId, source.id]
     );
     await db.query('DELETE FROM order_stock WHERE order_id=$1', [source.id]);
-    await db.query('UPDATE order_items SET order_id=$1 WHERE order_id=$2', [
-      targetId,
-      source.id,
-    ]);
+    await db.query(
+      'UPDATE order_items SET order_id=$1 WHERE order_id=$2 AND voided_at IS NULL',
+      [targetId, source.id]
+    );
     await db.query(
       "UPDATE orders SET status='merged',merged_into_order_id=$1,bill_snapshot=$2,subtotal_cents=0,discount_cents=0,tax_cents=0,total_cents=0,tax_adjustment_cents=0,updated_at=now() WHERE id=$3",
       [targetId, JSON.stringify(before), source.id]
     );
+    await invalidateOrderPrints(db, source.id);
     await db.query(
       "INSERT INTO order_bill_links(source_order_id,target_order_id,kind,actor_id,actor_name,reason,snapshot) VALUES($1,$2,'merge',$3,$4,$5,$6)",
       [
@@ -313,6 +320,7 @@ export async function mergeBills(db, targetId, input, user) {
     });
   }
   await updateTotals(db, targetId, totals);
+  await invalidateOrderPrints(db, targetId);
   const couponCodes = [
     ...new Set(all.map((o) => o.coupon_code).filter(Boolean)),
   ];

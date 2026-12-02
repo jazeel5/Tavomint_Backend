@@ -5,11 +5,11 @@ import { assert } from '../../shared/domain.js';
 export const activeKotPredicate = `(k.status IN ('open','preparing') AND EXISTS(
   SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
   JOIN orders bill ON bill.id=line.order_id
-  WHERE m.ticket_id=k.id AND bill.status NOT IN ('cancelled','merged')
+  WHERE m.ticket_id=k.id AND line.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged')
 ) OR k.status='ready' AND EXISTS(
   SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
   JOIN orders bill ON bill.id=line.order_id
-  WHERE m.ticket_id=k.id AND bill.payment_status='unpaid'
+  WHERE m.ticket_id=k.id AND line.voided_at IS NULL AND bill.payment_status='unpaid'
     AND bill.status IN ('open','preparing','ready')
 ))`;
 function kotFilter({ orderIds, ticketId, status } = {}) {
@@ -47,7 +47,7 @@ export async function getKots(db = pool, filters = {}) {
   }
   const { rows } = await db.query(
     `SELECT k.id,k.number,k.order_id AS "orderId",o.number AS "orderNumber",k.status,k.table_name AS "tableName",k.type,k.notes,o.assigned_to_name AS "assignedToName",k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.created_by_name AS "createdByName",k.legacy,
-    COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'billId',i.order_id,'billNumber',bill.number,'billStatus',bill.status) ORDER BY i.created_at,i.id) FROM kot_items ki JOIN order_items i ON i.id=ki.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE ki.ticket_id=k.id),'[]'::json) AS items
+    COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'billId',i.order_id,'billNumber',bill.number,'billStatus',bill.status,'voidedAt',i.voided_at,'voidReason',i.void_reason,'voidedBy',i.voided_by,'voidedByName',i.voided_by_name,'stockRestored',i.stock_restored) ORDER BY i.created_at,i.id) FROM kot_items ki JOIN order_items i ON i.id=ki.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE ki.ticket_id=k.id),'[]'::json) AS items
     FROM kot_tickets k JOIN orders o ON o.id=k.order_id ${where} ORDER BY k.created_at ${direction},k.number ${direction}${pagination}`,
     params
   );
@@ -88,11 +88,15 @@ export async function createKot(db, order, itemIds, user) {
     'INSERT INTO kot_items(ticket_id,order_item_id) SELECT $1,unnest($2::uuid[])',
     [ticket.id, itemIds]
   );
+  const { enqueueAutoKot, invalidateOrderPrints } =
+    await import('../printing/printing.repository.js');
+  await invalidateOrderPrints(db, order.id);
+  await enqueueAutoKot(db, ticket, user);
   return { ...ticket, number: Number(ticket.number) };
 }
 export async function syncOrderFromKots(db, orderId) {
   const { rows } = await db.query(
-    "SELECT count(*) FILTER(WHERE status='open')::integer AS opened,count(*) FILTER(WHERE status='preparing')::integer AS preparing,count(*) FILTER(WHERE status='ready')::integer AS ready FROM (SELECT DISTINCT k.id,k.status FROM kot_tickets k JOIN kot_items m ON m.ticket_id=k.id JOIN order_items i ON i.id=m.order_item_id WHERE i.order_id=$1) tickets",
+    "SELECT count(*) FILTER(WHERE status='open')::integer AS opened,count(*) FILTER(WHERE status='preparing')::integer AS preparing,count(*) FILTER(WHERE status='ready')::integer AS ready FROM (SELECT DISTINCT k.id,k.status FROM kot_tickets k JOIN kot_items m ON m.ticket_id=k.id JOIN order_items i ON i.id=m.order_item_id WHERE i.order_id=$1 AND i.voided_at IS NULL) tickets",
     [orderId]
   );
   const counts = rows[0],

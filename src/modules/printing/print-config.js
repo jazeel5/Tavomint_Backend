@@ -1,0 +1,98 @@
+import { z } from 'zod';
+
+// The browser normalizes uploads to PNG before submission; never accept an SVG,
+// arbitrary URL or unbounded image decoded by the restaurant printing agent.
+export function validLogo(value) {
+  if (value === null) return true;
+  if (
+    typeof value !== 'string' ||
+    value.length > 140000 ||
+    !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+    return false;
+  const encoded = value.slice('data:image/png;base64,'.length);
+  const bytes = Buffer.from(encoded, 'base64');
+  if (
+    bytes.length < 45 ||
+    bytes.length > 100 * 1024 ||
+    bytes.toString('base64') !== encoded
+  )
+    return false;
+  if (
+    !bytes
+      .subarray(0, 8)
+      .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+    bytes.readUInt32BE(8) !== 13 ||
+    bytes.toString('ascii', 12, 16) !== 'IHDR'
+  )
+    return false;
+  const width = bytes.readUInt32BE(16),
+    height = bytes.readUInt32BE(20);
+  if (!width || !height || width > 1024 || height > 1024) return false;
+  // Require complete bounded chunks, IDAT, and a terminal IEND. Image decoding is
+  // additionally isolated by the agent's network-disabled browser.
+  let offset = 8,
+    imageData = false;
+  while (offset + 12 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset),
+      type = bytes.toString('ascii', offset + 4, offset + 8);
+    if (offset + length + 12 > bytes.length) return false;
+    if (type === 'IDAT') imageData = true;
+    if (type === 'IEND')
+      return length === 0 && imageData && offset + 12 === bytes.length;
+    offset += length + 12;
+  }
+  return false;
+}
+
+const profile = z
+  .object({
+    paperWidth: z.union([z.literal(80), z.literal(58)]),
+    fontSize: z.union([z.literal(14), z.literal(16), z.literal(18)]),
+    showLogo: z.boolean(),
+    showStaff: z.boolean(),
+    showCustomer: z.boolean(),
+    showNotes: z.boolean(),
+    footer: z.string().trim().max(300),
+  })
+  .strict();
+export const printConfigSchema = z
+  .object({
+    logoDataUrl: z
+      .string()
+      .nullable()
+      .refine(
+        validLogo,
+        'Upload a PNG logo no larger than 100 KB and 1024 × 1024 pixels.'
+      ),
+    autoPrintKot: z.boolean(),
+    kot: profile,
+    receipt: profile
+      .extend({ showAddress: z.boolean(), showPhone: z.boolean() })
+      .strict(),
+  })
+  .strict();
+export const defaultPrintConfig = printConfigSchema.parse({
+  logoDataUrl: null,
+  autoPrintKot: false,
+  kot: {
+    paperWidth: 80,
+    fontSize: 18,
+    showLogo: true,
+    showStaff: true,
+    showCustomer: false,
+    showNotes: true,
+    footer: '',
+  },
+  receipt: {
+    paperWidth: 80,
+    fontSize: 16,
+    showLogo: true,
+    showStaff: true,
+    showCustomer: true,
+    showNotes: true,
+    showAddress: true,
+    showPhone: true,
+    footer: 'Thank you for dining with us.',
+  },
+});

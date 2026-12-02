@@ -317,6 +317,40 @@ schemas.order = z
       });
   });
 schemas.append = z.object({ items, idempotencyKey: id.optional() }).strict();
+schemas.amendItems = z
+  .object({
+    idempotencyKey: id,
+    expectedUpdatedAt: z.iso.datetime({ offset: true }),
+    additions: z.array(items.element).max(100).default([]),
+    removals: z
+      .array(z.object({ itemId: id, restoreStock: z.boolean() }).strict())
+      .max(500)
+      .default([]),
+    reason: z.string().trim().max(500).default(''),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.additions.length && !value.removals.length)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Add or remove at least one item.',
+      });
+    if (value.removals.length && value.reason.length < 3)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reason'],
+        message: 'Explain the removal using at least 3 characters.',
+      });
+    if (
+      new Set(value.removals.map((line) => line.itemId)).size !==
+      value.removals.length
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['removals'],
+        message: 'Select each line for removal only once.',
+      });
+  });
 const draftFields = {
   label: z.string().trim().max(120).default(''),
   type: z.enum(['dine_in', 'takeaway', 'delivery']),

@@ -31,7 +31,7 @@ export async function getOrders(
   parameters.push(limit);
   const { rows } = await db.query(
     `SELECT o.id,o.number,o.type,o.table_id AS "tableId",COALESCE(o.table_name,t.name) AS "tableName",o.customer_id AS "customerId",COALESCE(o.customer_name,c.name) AS "customerName",o.status,o.payment_status AS "paymentStatus",o.subtotal_cents AS "subtotalCents",o.discount_cents AS "discountCents",o.tax_cents AS "taxCents",o.total_cents AS "totalCents",o.notes,o.service_table_id AS "serviceTableId",o.split_from_order_id AS "splitFromOrderId",o.merged_into_order_id AS "mergedIntoOrderId",o.bill_snapshot AS "billSnapshot",o.invoice_issuer AS "invoiceIssuer",o.invoice_issued_at AS "invoiceIssuedAt",o.tax_adjustment_cents AS "taxAdjustmentCents",o.loyalty_points_redeemed AS "loyaltyPointsRedeemed",o.loyalty_discount_cents AS "loyaltyDiscountCents",o.coupon_code AS "couponCode",o.assigned_to AS "assignedTo",o.assigned_to_name AS "assignedToName",o.customer_phone AS "customerPhone",o.customer_email AS "customerEmail",o.customer_address AS "customerAddress",o.customer_notes AS "customerNotes",o.cancellation_reason AS "cancellationReason",o.refund_reason AS "refundReason",o.settled_at AS "settledAt",o.created_at AS "createdAt",o.updated_at AS "updatedAt",
-  COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'originOrderId',i.origin_order_id,'canSplit',i.stock_recorded,'baseName',i.base_name,'basePriceCents',i.base_price_cents,'variant',i.variant_snapshot,'addOns',i.addons_snapshot) ORDER BY i.created_at,i.id) FROM order_items i WHERE i.order_id=o.id),'[]'::json) AS items,
+  COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'originOrderId',i.origin_order_id,'canSplit',i.stock_recorded,'baseName',i.base_name,'basePriceCents',i.base_price_cents,'variant',i.variant_snapshot,'addOns',i.addons_snapshot,'voidedAt',i.voided_at,'voidReason',i.void_reason,'voidedBy',i.voided_by,'voidedByName',i.voided_by_name,'stockRestored',i.stock_restored) ORDER BY i.created_at,i.id) FROM order_items i WHERE i.order_id=o.id),'[]'::json) AS items,
   COALESCE((SELECT json_agg(json_build_object('id',p.id,'method',p.method,'amountCents',p.amount_cents,'createdAt',p.created_at) ORDER BY p.created_at,p.id) FROM payments p WHERE p.order_id=o.id AND NOT p.voided),'[]'::json) AS payments
   FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id LEFT JOIN customers c ON c.id=o.customer_id ${where} ORDER BY ${settledFrom ? 'o.settled_at' : 'o.created_at'} DESC LIMIT $${parameters.length}`,
     parameters
@@ -91,6 +91,8 @@ export async function getOrders(
   return rows.map((r) => ({
     ...r,
     number: Number(r.number),
+    items: r.items.filter((item) => !item.voidedAt),
+    removedItems: r.items.filter((item) => item.voidedAt),
     accountBill: billsByOrder.get(r.id) || null,
     kotTickets: byOrder.get(r.id) || [],
     linkedBills: linksByOrder.get(r.id) || [],

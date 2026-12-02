@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { config, validateConfig } from './config/env.js';
 import { pool } from './db/pool.js';
 import { apiRouter } from './routes.js';
+import { printAgentRouter } from './modules/printing/printing.routes.js';
 validateConfig();
 export const app = express();
 app.disable('x-powered-by');
@@ -31,6 +32,7 @@ app.use(
     message: { error: { message: 'Too many requests. Try again shortly.' } },
   })
 );
+app.use('/api/print-agent', printAgentRouter);
 const PgSession = connectPgSimple(session);
 export const sessionStore = new PgSession({
   pool,

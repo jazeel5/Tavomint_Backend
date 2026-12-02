@@ -1,3 +1,5 @@
+import { renderPrintDocument } from '../printing/print-document.js';
+
 export const escapeHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -10,7 +12,14 @@ const money = (value) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(
     Number(value) / 100
   );
-export function renderEBill(order, settings) {
+export function renderEBill(order, settings, printConfig) {
+  if (printConfig)
+    return renderPrintDocument({
+      kind: 'receipt',
+      document: order,
+      settings,
+      config: printConfig,
+    });
   const esc = escapeHtml;
   const issuer = order.invoiceIssuer || settings;
   const legacyIssuer =

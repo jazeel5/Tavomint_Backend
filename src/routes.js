@@ -21,6 +21,10 @@ import { salesRouter } from './modules/sales/sales.routes.js';
 import { payrollRouter } from './modules/payroll/payroll.routes.js';
 import { customerAccountsRouter } from './modules/customer-accounts/customer-accounts.routes.js';
 import { serviceRouter } from './modules/service/service.routes.js';
+import {
+  printingRouter,
+  printAgentRouter,
+} from './modules/printing/printing.routes.js';
 
 export const apiRouter = Router();
 apiRouter.use('/guest', guestPublicRouter);
@@ -29,6 +33,7 @@ apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  { name: 'printing', path: '/printing', router: printingRouter },
   { name: 'service', path: '/', router: serviceRouter },
   { name: 'catalog', path: '/', router: catalogRouter },
   { name: 'orders', path: '/orders', router: ordersRouter },
@@ -46,6 +51,11 @@ export const staffRouteGroups = [
 ];
 for (const { path, router } of staffRouteGroups) apiRouter.use(path, router);
 export const publicRouteGroups = [
+  {
+    name: 'print agent (bearer token)',
+    path: '/print-agent',
+    router: printAgentRouter,
+  },
   { name: 'guest ordering', path: '/guest', router: guestPublicRouter },
   { name: 'authentication', path: '/auth', router: authRouter },
 ];

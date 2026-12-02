@@ -404,11 +404,11 @@ addonsRouter.patch('/feedback/:id', manage, async (req, res) => {
 });
 
 // Follow each line's current bill owner after split/merge. KOTs retain their origin.
-const readyCondition = `EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND k.status='ready')
- AND NOT EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND k.status NOT IN ('ready','cancelled'))`;
+const readyCondition = `EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status='ready')
+ AND NOT EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status NOT IN ('ready','cancelled'))`;
 addonsRouter.get('/pickup-tokens', allStaff, async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT o.id AS "orderId",o.number,o.payment_status AS "paymentStatus",EXISTS(SELECT 1 FROM customer_credit_orders credit WHERE credit.order_id=o.id AND credit.status='open') AS "onAccount",(SELECT max(k.updated_at) FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND k.status='ready') AS "readyAt",(SELECT sum(quantity)::integer FROM order_items WHERE order_id=o.id) AS "itemCount" FROM orders o WHERE o.type='takeaway' AND o.status IN ('open','preparing','ready','completed') AND o.payment_status IN ('unpaid','paid') AND o.pickup_collected_at IS NULL AND ${readyCondition} ORDER BY "readyAt",o.number LIMIT 200`
+    `SELECT o.id AS "orderId",o.number,o.payment_status AS "paymentStatus",EXISTS(SELECT 1 FROM customer_credit_orders credit WHERE credit.order_id=o.id AND credit.status='open') AS "onAccount",(SELECT max(k.updated_at) FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status='ready') AS "readyAt",(SELECT sum(quantity)::integer FROM order_items WHERE order_id=o.id AND voided_at IS NULL) AS "itemCount" FROM orders o WHERE o.type='takeaway' AND o.status IN ('open','preparing','ready','completed') AND o.payment_status IN ('unpaid','paid') AND o.pickup_collected_at IS NULL AND ${readyCondition} ORDER BY "readyAt",o.number LIMIT 200`
   );
   res.json(rows.map((row) => ({ ...row, number: Number(row.number) })));
 });

@@ -4,6 +4,11 @@ Node.js, Express and PostgreSQL API for the Tavomint restaurant POS.
 
 Frontend: [Tavomint_Frontend](https://github.com/jazeel5/Tavomint_Frontend).
 
+For customizable 80 mm KOTs/receipts and printing from mobile data, see the
+[deployment and printer setup guide](PRINTING.md). The Windows restaurant print
+service is in [print-agent](print-agent/README.md). Apply migration 014 before
+deploying this backend update; the service itself runs on the restaurant PC.
+
 ## Local development
 
 Use Node.js 22.14 or newer and a running PostgreSQL server. DBeaver is a

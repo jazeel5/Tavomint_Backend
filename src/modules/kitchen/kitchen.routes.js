@@ -62,7 +62,7 @@ kitchenRouter.patch(
       assert(reference, 404, 'Kitchen ticket not found.');
       const ids = (
         await db.query(
-          'SELECT DISTINCT i.order_id FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=$1',
+          'SELECT DISTINCT i.order_id FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=$1 AND i.voided_at IS NULL',
           [ticketId]
         )
       ).rows.map((r) => r.order_id);

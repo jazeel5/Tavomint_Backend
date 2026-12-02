@@ -1,0 +1,559 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+// Called only by the existing disposable-database integration harness. No
+// restaurant database, LAN printer or external service is contacted here.
+export async function verifyPrinting({
+  test,
+  admin,
+  kitchen,
+  menu,
+  baseUrl,
+  appPool,
+}) {
+  const instanceA = randomUUID(),
+    instanceB = randomUUID();
+  let settings, agentA, agentB, order, kotJob, billJob;
+  const newOrder = () =>
+    admin.call(
+      'POST',
+      '/orders',
+      {
+        type: 'takeaway',
+        items: [{ menuItemId: menu.id, quantity: 1, notes: 'Print test' }],
+        idempotencyKey: randomUUID(),
+      },
+      201
+    );
+  const machine = async (agent, path, body, expected = 200) => {
+    const response = await fetch(`${baseUrl}/api/print-agent${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(agent ? { Authorization: `Bearer ${agent.token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(
+      response.status,
+      expected,
+      `Print agent ${path}: expected ${expected}, received ${response.status}: ${result.error?.message || ''}`
+    );
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(
+      response.headers.getSetCookie().length,
+      0,
+      'Machine requests must not create browser sessions.'
+    );
+    return result;
+  };
+  const enqueue = (source, kind = 'kot', extra = {}) =>
+    admin.call(
+      'POST',
+      '/printing/jobs',
+      {
+        kind,
+        sourceId: kind === 'kot' ? source.kotTickets[0].id : source.id,
+        requestKey: randomUUID(),
+        ...extra,
+      },
+      201
+    );
+  const currentJob = async (id) =>
+    (await admin.call('GET', '/printing/jobs?pageSize=100')).items.find(
+      (job) => job.id === id
+    );
+  await test('Print settings validate uploads, restrict administration and preview readable documents', async () => {
+    settings = await admin.call('GET', '/printing/settings');
+    assert.equal(settings.kot.fontSize, 18);
+    assert.equal(settings.receipt.fontSize, 16);
+    await kitchen.call('GET', '/printing/settings');
+    await kitchen.call('PUT', '/printing/settings', settings, 403);
+    await admin.call(
+      'PUT',
+      '/printing/settings',
+      { ...settings, autoPrintKot: true },
+      409
+    );
+    for (const logoDataUrl of [
+      'https://evil.example/logo.png',
+      'data:image/svg+xml;base64,PHN2Zz4=',
+      'data:image/png;base64,YWJj',
+    ])
+      await admin.call(
+        'PUT',
+        '/printing/settings',
+        { ...settings, logoDataUrl },
+        400
+      );
+    const preview = await admin.call('POST', '/printing/preview', {
+      kind: 'kot',
+      config: settings,
+    });
+    assert.match(preview.html, /SAMPLE/);
+    assert.match(preview.html, /font-size:18px/);
+    await kitchen.call('POST', '/printing/preview', { kind: 'kot' }, 403);
+    await machine(null, '/claim', { instanceId: instanceA }, 401);
+  });
+  await test('Agent pairing reveals one random token, stores only its hash and uses bearer-only authentication', async () => {
+    agentA = await admin.call(
+      'POST',
+      '/printing/agents',
+      { name: 'Integration restaurant PC' },
+      201
+    );
+    agentB = await admin.call(
+      'POST',
+      '/printing/agents',
+      { name: 'Integration backup PC' },
+      201
+    );
+    assert.match(agentA.token, /^tav_print_[A-Za-z0-9_-]{43}$/);
+    const rows = (await admin.call('GET', '/printing/agents')).items;
+    assert.equal(rows.length, 2);
+    assert.ok(!JSON.stringify(rows).includes(agentA.token));
+    assert.ok(!Object.keys(rows[0]).some((key) => /token|hash/i.test(key)));
+    const stored = (
+      await appPool.query('SELECT token_hash FROM print_agents WHERE id=$1', [
+        agentA.agent.id,
+      ])
+    ).rows[0].token_hash;
+    assert.equal(stored.length, 64);
+    assert.notEqual(stored, agentA.token);
+    await kitchen.call('GET', '/printing/agents', undefined, 403);
+    assert.deepEqual(await kitchen.call('GET', '/printing/status'), {
+      activeAgents: 2,
+      onlineAgents: 0,
+    });
+    await admin.call(
+      'POST',
+      '/print-agent/claim',
+      { instanceId: instanceA },
+      401
+    );
+    await machine(agentA, '/claim', { instanceId: instanceA });
+    assert.equal((await admin.call('GET', '/printing/status')).onlineAgents, 1);
+    await machine(agentA, '/claim', { instanceId: randomUUID() }, 409);
+  });
+  await test('Print requests are idempotent, require explicit duplicates and enforce bill roles', async () => {
+    order = await newOrder();
+    const input = {
+      kind: 'kot',
+      sourceId: order.kotTickets[0].id,
+      requestKey: randomUUID(),
+    };
+    kotJob = (await admin.call('POST', '/printing/jobs', input, 201)).job;
+    const replay = (await admin.call('POST', '/printing/jobs', input)).job;
+    assert.equal(replay.id, kotJob.id);
+    const duplicate = await admin.request('POST', '/printing/jobs', {
+      ...input,
+      requestKey: randomUUID(),
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.data.error.code, 'PRINT_DUPLICATE');
+    const changed = await admin.request('POST', '/printing/jobs', {
+      ...input,
+      reprintReason: 'Changed request',
+    });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.data.error.code, 'PRINT_REQUEST_CONFLICT');
+    billJob = (await enqueue(order, 'receipt')).job;
+    await kitchen.call(
+      'POST',
+      '/printing/jobs',
+      { kind: 'receipt', sourceId: order.id, requestKey: randomUUID() },
+      403
+    );
+    await kitchen.call(
+      'POST',
+      '/printing/preview',
+      { kind: 'receipt', sourceId: order.id },
+      403
+    );
+    await kitchen.call('POST', '/printing/preview', {
+      kind: 'kot',
+      sourceId: order.kotTickets[0].id,
+    });
+    const restricted = await kitchen.call('GET', '/printing/jobs');
+    assert.ok(restricted.items.every((row) => row.kind === 'kot'));
+    await kitchen.call('GET', '/printing/jobs?kind=receipt', undefined, 403);
+    assert.ok(
+      !JSON.stringify(await admin.call('GET', '/printing/jobs')).includes(
+        'leaseToken'
+      )
+    );
+    await admin.call('GET', '/printing/jobs?pageSize=101', undefined, 400);
+    for (const query of ['page=1&page=2', 'page=1e2', 'page=', 'page=0'])
+      await admin.call('GET', '/printing/jobs?' + query, undefined, 400);
+    await admin.call(
+      'POST',
+      '/printing/jobs',
+      { kind: 'kot', sourceId: randomUUID(), requestKey: randomUUID() },
+      404
+    );
+  });
+  await test('Concurrent workers claim distinct jobs and cannot start or acknowledge each other’s leases', async () => {
+    const [a, b] = await Promise.all([
+      machine(agentA, '/claim', { instanceId: instanceA }),
+      machine(agentB, '/claim', { instanceId: instanceB }),
+    ]);
+    assert.ok(a.job && b.job);
+    assert.notEqual(a.job.id, b.job.id);
+    assert.deepEqual(
+      new Set([a.job.id, b.job.id]),
+      new Set([kotJob.id, billJob.id])
+    );
+    assert.match(a.job.html, /id="print-document"/);
+    assert.equal(a.job.paperWidth, 80);
+    assert.equal(
+      (await machine(agentA, '/claim', { instanceId: instanceA })).job.id,
+      a.job.id
+    );
+    await machine(
+      agentB,
+      `/jobs/${a.job.id}/start`,
+      { leaseToken: a.job.leaseToken },
+      409
+    );
+    await machine(
+      agentA,
+      `/jobs/${a.job.id}/start`,
+      { leaseToken: randomUUID() },
+      409
+    );
+    await machine(
+      agentA,
+      `/jobs/${a.job.id}/result`,
+      { leaseToken: a.job.leaseToken, status: 'sent' },
+      409
+    );
+    await machine(agentA, `/jobs/${a.job.id}/start`, {
+      leaseToken: a.job.leaseToken,
+    });
+    await machine(agentA, `/jobs/${a.job.id}/start`, {
+      leaseToken: a.job.leaseToken,
+    });
+    await admin.call('POST', `/printing/jobs/${a.job.id}/cancel`, {}, 409);
+    await machine(agentA, `/jobs/${a.job.id}/result`, {
+      leaseToken: a.job.leaseToken,
+      status: 'sent',
+    });
+    await machine(agentA, `/jobs/${a.job.id}/result`, {
+      leaseToken: a.job.leaseToken,
+      status: 'sent',
+    });
+    await machine(
+      agentA,
+      `/jobs/${a.job.id}/result`,
+      { leaseToken: a.job.leaseToken, status: 'failed' },
+      409
+    );
+    await machine(agentB, `/jobs/${b.job.id}/result`, {
+      leaseToken: b.job.leaseToken,
+      status: 'failed',
+      error: 'Render failed before any printer connection.',
+    });
+    assert.equal((await currentJob(a.job.id)).status, 'sent');
+    assert.equal((await currentJob(b.job.id)).status, 'failed');
+  });
+  await test('Claims can be recovered before printing but stop automatically after three failed starts', async () => {
+    const source = await newOrder(),
+      queued = (await enqueue(source)).job;
+    let claim = (await machine(agentA, '/claim', { instanceId: instanceA }))
+      .job;
+    const firstToken = claim.leaseToken;
+    assert.equal(claim.id, queued.id);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await appPool.query(
+        "UPDATE print_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+        [queued.id]
+      );
+      claim = (await machine(agentA, '/claim', { instanceId: instanceA })).job;
+      if (attempt < 3) assert.ok(claim && claim.leaseToken !== firstToken);
+      else assert.equal(claim, null);
+    }
+    assert.equal((await currentJob(queued.id)).status, 'failed');
+    assert.equal((await currentJob(queued.id)).attempts, 3);
+    await machine(
+      agentA,
+      `/jobs/${queued.id}/start`,
+      { leaseToken: firstToken },
+      409
+    );
+  });
+  await test('Simultaneous staff print requests create one job and a retry never overwrites a bill snapshot', async () => {
+    const source = await newOrder();
+    const inputs = [0, 1].map(() => ({
+      kind: 'receipt',
+      sourceId: source.id,
+      requestKey: randomUUID(),
+    }));
+    const responses = await Promise.all(
+      inputs.map((body) => admin.request('POST', '/printing/jobs', body))
+    );
+    assert.deepEqual(responses.map((row) => row.status).sort(), [201, 409]);
+    const job = responses.find((row) => row.status === 201).data.job;
+    const before = (
+      await appPool.query('SELECT html FROM print_jobs WHERE id=$1', [job.id])
+    ).rows[0].html;
+    await admin.call('POST', `/orders/${source.id}/pay`, {
+      payments: [{ method: 'card', amountCents: source.totalCents }],
+    });
+    const after = (
+      await appPool.query('SELECT html FROM print_jobs WHERE id=$1', [job.id])
+    ).rows[0].html;
+    assert.equal(
+      after,
+      before,
+      'Payment cannot silently alter an approved queued document.'
+    );
+    assert.match(after, /UNPAID/);
+    const refreshed = (
+      await admin.call('POST', '/printing/preview', {
+        kind: 'receipt',
+        sourceId: source.id,
+      })
+    ).html;
+    assert.ok(!refreshed.includes('UNPAID'));
+    await admin.call('POST', `/printing/jobs/${job.id}/cancel`, {});
+  });
+  await test('Started jobs become uncertain after disconnect and accept a late result without resending', async () => {
+    const source = await newOrder(),
+      queued = (await enqueue(source)).job;
+    const claim = (await machine(agentA, '/claim', { instanceId: instanceA }))
+      .job;
+    await machine(agentA, `/jobs/${claim.id}/start`, {
+      leaseToken: claim.leaseToken,
+    });
+    await appPool.query(
+      "UPDATE print_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+      [claim.id]
+    );
+    assert.equal(
+      (await machine(agentB, '/claim', { instanceId: instanceB })).job,
+      null
+    );
+    assert.equal((await currentJob(queued.id)).status, 'uncertain');
+    await machine(agentA, `/jobs/${claim.id}/result`, {
+      leaseToken: claim.leaseToken,
+      status: 'sent',
+    });
+    assert.equal((await currentJob(queued.id)).status, 'sent');
+    const retryInput = {
+      reason: 'Customer requested another copy',
+      requestKey: randomUUID(),
+    };
+    const retry = (
+      await admin.call(
+        'POST',
+        `/printing/jobs/${queued.id}/retry`,
+        retryInput,
+        201
+      )
+    ).job;
+    assert.notEqual(retry.id, queued.id);
+    assert.equal(retry.retryOf, queued.id);
+    assert.equal(
+      (
+        await admin.call(
+          'POST',
+          `/printing/jobs/${queued.id}/retry`,
+          retryInput
+        )
+      ).job.id,
+      retry.id
+    );
+    const docs = (
+      await appPool.query(
+        'SELECT id,html FROM print_jobs WHERE id=ANY($1::uuid[])',
+        [[queued.id, retry.id]]
+      )
+    ).rows;
+    const originalHtml = docs.find((row) => row.id === queued.id).html;
+    const copyHtml = docs.find((row) => row.id === retry.id).html;
+    assert.equal(
+      copyHtml,
+      originalHtml.replace('<header>', '<header><p class="flag">REPRINT</p>'),
+      'A retry retains the approved original snapshot while clearly identifying a second paper copy.'
+    );
+    await admin.call('POST', `/printing/jobs/${retry.id}/cancel`, {});
+  });
+  await test('Automatic KOT creation shares the order transaction and order replay cannot enqueue twice', async () => {
+    settings = await admin.call('PUT', '/printing/settings', {
+      ...settings,
+      autoPrintKot: true,
+    });
+    const body = {
+      type: 'takeaway',
+      items: [{ menuItemId: menu.id, quantity: 1 }],
+      idempotencyKey: randomUUID(),
+    };
+    const source = await admin.call('POST', '/orders', body, 201);
+    await admin.call('POST', '/orders', body);
+    const jobs = (
+      await appPool.query(
+        "SELECT * FROM print_jobs WHERE kind='kot' AND source_id=$1",
+        [source.kotTickets[0].id]
+      )
+    ).rows;
+    assert.equal(jobs.length, 1);
+    await admin.call('POST', `/printing/jobs/${jobs[0].id}/cancel`, {});
+    const { createOrder } =
+      await import('../src/modules/orders/order.service.js');
+    const { schemas } = await import('../src/shared/validation.js');
+    const user = (await admin.call('GET', '/auth/me')).user;
+    const db = await appPool.connect();
+    let rolledBack;
+    try {
+      await db.query('BEGIN');
+      rolledBack = (
+        await createOrder(
+          db,
+          schemas.order.parse({ ...body, idempotencyKey: randomUUID() }),
+          user
+        )
+      ).order;
+      assert.equal(
+        Number(
+          (
+            await db.query(
+              'SELECT count(*) FROM print_jobs WHERE source_id=$1',
+              [rolledBack.kotTickets[0].id]
+            )
+          ).rows[0].count
+        ),
+        1
+      );
+      await db.query('ROLLBACK');
+    } finally {
+      db.release();
+    }
+    assert.equal(
+      Number(
+        (
+          await appPool.query(
+            'SELECT count(*) FROM print_jobs WHERE source_id=$1',
+            [rolledBack.kotTickets[0].id]
+          )
+        ).rows[0].count
+      ),
+      0
+    );
+    assert.equal(
+      Number(
+        (
+          await appPool.query('SELECT count(*) FROM orders WHERE id=$1', [
+            rolledBack.id,
+          ])
+        ).rows[0].count
+      ),
+      0
+    );
+    settings = await admin.call('PUT', '/printing/settings', {
+      ...settings,
+      autoPrintKot: false,
+    });
+  });
+  await test('Cancelled meals, staff cancellation and stale requests cannot print when a PC reconnects', async () => {
+    const source = await newOrder(),
+      queued = (await enqueue(source)).job;
+    await admin.call('POST', `/orders/${source.id}/cancel`, {
+      reason: 'Cancelled before kitchen print',
+    });
+    assert.equal(
+      (await machine(agentA, '/claim', { instanceId: instanceA })).job,
+      null
+    );
+    assert.equal((await currentJob(queued.id)).status, 'cancelled');
+    const staleSource = await newOrder(),
+      stale = (await enqueue(staleSource)).job;
+    await appPool.query(
+      "UPDATE print_jobs SET expires_at=now()-interval '1 second' WHERE id=$1",
+      [stale.id]
+    );
+    assert.equal(
+      (await machine(agentA, '/claim', { instanceId: instanceA })).job,
+      null
+    );
+    assert.equal((await currentJob(stale.id)).status, 'cancelled');
+    const third = await newOrder(),
+      thirdJob = (await enqueue(third)).job;
+    const claim = (await machine(agentA, '/claim', { instanceId: instanceA }))
+      .job;
+    await admin.call('POST', `/printing/jobs/${thirdJob.id}/cancel`, {});
+    await machine(
+      agentA,
+      `/jobs/${thirdJob.id}/start`,
+      { leaseToken: claim.leaseToken },
+      409
+    );
+  });
+  await test('Print snapshots cannot be mutated and old completed payloads are pruned without losing history', async () => {
+    await assert.rejects(
+      appPool.query("UPDATE print_jobs SET html='tampered' WHERE id=$1", [
+        kotJob.id,
+      ]),
+      (error) => error.code === '23514'
+    );
+    await appPool.query(
+      "UPDATE print_jobs SET finished_at=now()-interval '8 days' WHERE id=$1",
+      [kotJob.id]
+    );
+    await machine(agentA, '/claim', { instanceId: instanceA });
+    assert.equal(
+      (
+        await appPool.query('SELECT html FROM print_jobs WHERE id=$1', [
+          kotJob.id,
+        ])
+      ).rows[0].html,
+      ''
+    );
+    assert.ok(await currentJob(kotJob.id));
+  });
+  await test('Revoking a print agent rejects its token and disabling the last agent stops automatic KOTs safely', async () => {
+    settings = await admin.call('PUT', '/printing/settings', {
+      ...settings,
+      autoPrintKot: true,
+    });
+    const source = await newOrder();
+    const claim = (await machine(agentA, '/claim', { instanceId: instanceA }))
+      .job;
+    assert.equal(claim.kind, 'kot');
+    await machine(agentA, `/jobs/${claim.id}/start`, {
+      leaseToken: claim.leaseToken,
+    });
+    await admin.call('DELETE', `/printing/agents/${agentA.agent.id}`);
+    assert.equal((await currentJob(claim.id)).status, 'uncertain');
+    await machine(agentA, '/claim', { instanceId: instanceA }, 401);
+    const pending = await newOrder();
+    await admin.call('DELETE', `/printing/agents/${agentB.agent.id}`);
+    assert.equal(
+      (await admin.call('GET', '/printing/settings')).autoPrintKot,
+      false
+    );
+    assert.equal((await admin.call('GET', '/printing/status')).activeAgents, 0);
+    const jobs = (await admin.call('GET', '/printing/jobs?pageSize=100')).items;
+    assert.equal(
+      jobs.find((job) => job.sourceId === pending.kotTickets[0].id).status,
+      'cancelled'
+    );
+    await newOrder();
+    await admin.call(
+      'POST',
+      '/printing/jobs',
+      {
+        kind: 'kot',
+        sourceId: source.kotTickets[0].id,
+        requestKey: randomUUID(),
+        reprintReason: 'Cannot send without agent',
+      },
+      409
+    );
+    assert.ok(
+      (await admin.call('GET', '/audit')).some(
+        (row) => row.action === 'printing.agent_revoked'
+      )
+    );
+  });
+}

@@ -74,7 +74,7 @@ const salesQuery = `
     FROM order_items i
     JOIN orders o ON o.id=i.order_id
     JOIN menu_scope m ON m.menu_item_id=i.menu_item_id
-    WHERE o.payment_status='paid' AND o.status='completed'
+    WHERE i.voided_at IS NULL AND o.payment_status='paid' AND o.status='completed'
       AND o.settled_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Kolkata')
       AND o.settled_at < (($2::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')
       AND ($5::text IS NULL OR o.type=$5::text)

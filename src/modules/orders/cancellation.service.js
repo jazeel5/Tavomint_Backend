@@ -8,6 +8,10 @@ export async function cancelUnpaidOrder(
   reason,
   { credit = false } = {}
 ) {
+  const { lockPrintQueue, invalidateOrderPrints } =
+    await import('../printing/printing.repository.js');
+  // A print start and cancellation must see one committed kitchen state.
+  await lockPrintQueue(db);
   assert(
     order.payment_status === 'unpaid' &&
       (['open', 'preparing', 'ready'].includes(order.status) ||
@@ -35,8 +39,9 @@ export async function cancelUnpaidOrder(
     "UPDATE orders SET status='cancelled',cancellation_reason=$1,updated_at=now() WHERE id=$2",
     [reason, order.id]
   );
+  await invalidateOrderPrints(db, order.id);
   await db.query(
-    "UPDATE kot_tickets k SET status='cancelled',updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=k.id AND i.order_id=$1) AND NOT EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE m.ticket_id=k.id AND bill.status NOT IN ('cancelled','merged'))",
+    "UPDATE kot_tickets k SET status='cancelled',updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=k.id AND i.order_id=$1) AND NOT EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE m.ticket_id=k.id AND i.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged'))",
     [order.id]
   );
   const { reverseLoyalty } = await import('../addons/addons.routes.js');

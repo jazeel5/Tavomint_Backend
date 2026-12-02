@@ -132,7 +132,7 @@ adminRouter.get('/reports', operate, async (req, res) => {
         bounds
       ),
       pool.query(
-        `SELECT i.name,SUM(i.quantity)::integer AS quantity,SUM(i.total_cents)::bigint AS "salesCents" FROM order_items i JOIN orders o ON o.id=i.order_id WHERE ${range} GROUP BY i.name ORDER BY quantity DESC,"salesCents" DESC LIMIT 10`,
+        `SELECT i.name,SUM(i.quantity)::integer AS quantity,SUM(i.total_cents)::bigint AS "salesCents" FROM order_items i JOIN orders o ON o.id=i.order_id WHERE ${range} AND i.voided_at IS NULL GROUP BY i.name ORDER BY quantity DESC,"salesCents" DESC LIMIT 10`,
         bounds
       ),
       pool.query(
