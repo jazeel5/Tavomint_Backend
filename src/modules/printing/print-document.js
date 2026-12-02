@@ -162,6 +162,40 @@ export function renderPrintDocument({
       ['paid', 'refunded'].includes(doc.paymentStatus));
   const footer = `${note(doc.notes)}${paragraph(doc.cancellationReason ? `Cancellation: ${doc.cancellationReason}` : '', 'note')}${paragraph(doc.refundReason ? `Refund: ${doc.refundReason}` : '', 'note')}${legacy ? paragraph('Legacy bill: current restaurant details are shown.', 'legacy') : ''}${profile.footer ? `<footer>${esc(profile.footer)}</footer>` : ''}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${kot ? 'KOT' : 'Bill'} ${esc(doc.number)} · ${esc(issuer.restaurantName || 'Restaurant')}</title><style>
-*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000}body{font-family:Arial,Helvetica,sans-serif;font-size:${fontSize}px;font-weight:600;line-height:1.35;-webkit-print-color-adjust:exact;print-color-adjust:exact}#print-document{width:${width}mm;max-width:100%;margin:0 auto;padding:0 0 3mm;overflow-wrap:anywhere}header{text-align:center;padding:2mm 0 3mm;border-bottom:2px solid #000}h1{font-size:${fontSize + 8}px;line-height:1.15;margin:0 0 2mm;font-weight:800}h2{font-size:${fontSize + 5}px;margin:3mm 0 0;font-weight:800}p{margin:1.5mm 0;white-space:pre-wrap}.restaurant-logo{display:block;max-width:44mm;max-height:22mm;width:auto;height:auto;object-fit:contain;margin:0 auto 2mm}.metadata{padding:2mm 0 3mm;border-bottom:2px solid #000}.service-name{font-size:${fontSize + 4}px;font-weight:800}.service-type{text-transform:capitalize}.pair{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2mm;margin:1.5mm 0}.pair>strong{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.items{padding:1mm 0;border-bottom:2px solid #000}.kot-item{display:grid;grid-template-columns:minmax(12mm,max-content) minmax(0,1fr);gap:2mm;padding:3mm 0;break-inside:avoid}.qty{font-size:${itemSize + 2}px;font-weight:800;line-height:1.2}.item-name{font-size:${itemSize}px;font-weight:800;line-height:1.25;display:block}.item-description{min-width:0}.note{font-size:${fontSize}px;font-weight:700;margin-top:1.5mm;white-space:pre-wrap}.allocation{font-size:${fontSize}px}.bill-item{padding:2mm 0;break-inside:avoid}.bill-item+.bill-item,.kot-item+.kot-item{border-top:1px dashed #000}.totals,.payment{padding:2mm 0;border-bottom:2px solid #000}.grand-total{font-size:${fontSize + 4}px;font-weight:800;padding-top:2mm;border-top:2px solid #000}.payment-status,.flag{font-weight:800}.flag{border:2px solid #000;padding:1mm;margin:2mm 0}.cancelled .item-name,.cancelled .qty{text-decoration:line-through;text-decoration-thickness:2px}.removal-label{font-weight:800;font-size:14px}.removal-reason{font-weight:700;font-size:14px}.legacy{font-size:${Math.max(14, fontSize - 2)}px}footer{text-align:center;white-space:pre-wrap;padding-top:3mm;font-size:${fontSize}px;font-weight:600}strong{font-weight:800}@media print{@page{size:auto;margin:${margin}mm}html,body{width:auto}#print-document{margin:0;width:${width}mm;max-width:100%}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff;color:#000}
+body{font-family:Arial,Helvetica,sans-serif;font-size:${fontSize}px;font-weight:600;line-height:1.25;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#print-document{width:${width}mm;max-width:100%;margin:0 auto;padding:0 0 1mm;overflow-wrap:anywhere}
+header{text-align:center;padding:0.8mm 0 1.25mm;border-bottom:2px solid #000}
+h1{font-size:${fontSize + 8}px;line-height:1.15;margin:0 0 0.75mm;font-weight:800}
+h2{font-size:${fontSize + 5}px;line-height:1.2;margin:1.1mm 0 0;font-weight:800}
+p{margin:0.65mm 0;white-space:pre-wrap}
+.restaurant-logo{display:block;max-width:44mm;max-height:22mm;width:auto;height:auto;object-fit:contain;margin:0 auto 1mm}
+.metadata{padding:1mm 0 1.2mm;border-bottom:2px solid #000}
+.service-name{font-size:${fontSize + 4}px;font-weight:800}
+.service-type{text-transform:capitalize}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2mm;margin:0.65mm 0}
+.pair>strong{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.items{padding:0;border-bottom:2px solid #000}
+.kot-item{display:grid;grid-template-columns:minmax(12mm,max-content) minmax(0,1fr);gap:2mm;padding:1.5mm 0;break-inside:avoid}
+.qty{font-size:${itemSize + 2}px;font-weight:800;line-height:1.2}
+.item-name{font-size:${itemSize}px;font-weight:800;line-height:1.25;display:block}
+.item-description{min-width:0}
+.note{font-size:${fontSize}px;font-weight:700;margin-top:0.65mm;white-space:pre-wrap}
+.allocation{font-size:${fontSize}px}
+.bill-item{padding:1.25mm 0;break-inside:avoid}
+.bill-item .pair{margin:0.5mm 0 0}
+.bill-item+.bill-item,.kot-item+.kot-item{border-top:1px dashed #000}
+.totals,.payment{padding:1mm 0;border-bottom:2px solid #000}
+.grand-total{font-size:${fontSize + 4}px;font-weight:800;padding-top:1mm;border-top:2px solid #000}
+.payment-status,.flag{font-weight:800}
+.flag{border:2px solid #000;padding:0.75mm;margin:1mm 0}
+.cancelled .item-name,.cancelled .qty{text-decoration:line-through;text-decoration-thickness:2px}
+.removal-label{font-weight:800;font-size:14px}
+.removal-reason{font-weight:700;font-size:14px}
+.legacy{font-size:${Math.max(14, fontSize - 2)}px}
+footer{text-align:center;white-space:pre-wrap;padding-top:1.5mm;font-size:${fontSize}px;font-weight:600}
+strong{font-weight:800}
+@media print{@page{size:auto;margin:2mm ${margin}mm}html,body{width:auto}#print-document{margin:0;width:${width}mm;max-width:100%}}
 </style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}<section class="items">${items}</section>${totals}${footer}</main></body></html>`;
 }

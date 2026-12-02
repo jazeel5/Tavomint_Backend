@@ -58,7 +58,9 @@ was applied to the same Neon database used by the deployed backend.
    details.
 2. Under **Receipts & kitchen printing**, upload an optional PNG or JPEG logo.
    The website converts it to a small black-and-white PNG for thermal output.
-   Remove the logo or hide it independently on KOTs and receipts at any time.
+   Enable **Show restaurant logo** in both the KOT and receipt profiles, then
+   choose **Save print settings**. Uploading alone does not save the logo.
+   An administrator can remove the logo or hide it independently on either copy.
 3. Keep both paper profiles at **80 mm**. KOT text defaults to **Large** and
    receipt text to **Standard**. Each has separate text size, visible fields and
    footer settings. Preview each before saving.
@@ -68,6 +70,21 @@ was applied to the same Neon database used by the deployed backend.
 Issued invoices retain the original restaurant identity recorded when they were
 settled. Updating the restaurant name applies to new documents; it does not
 rewrite historical invoice issuers.
+
+### Compact paper length
+
+KOTs and receipts use compact section spacing without reducing their text size.
+**Print on this device** waits for the logo and fonts, measures the actual receipt
+width and requests a page length fitted to its contents. Short receipts do not
+request a fixed A4 or long roll page. Very long documents continue onto additional
+pages; they are not scaled down or clipped.
+
+In the browser print dialog, choose your **80 mm** roll, **100% scale**, and turn
+**Headers and footers** off. The printer driver can still control the final sheet
+length; select its roll/receipt option if it keeps feeding blank paper. The
+restaurant print service sends only the rendered document plus the cutter feed,
+so it does not use the browser's fixed page length. Existing queued jobs keep
+their original snapshot; open the current order for a fresh preview and layout.
 
 ## 4. Install the print service on the Windows PC
 
