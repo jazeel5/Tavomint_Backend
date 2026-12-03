@@ -6,6 +6,10 @@ import {
   requestHash,
 } from '../src/modules/orders/order.service.js';
 import { schemas, menuOptionsSchema } from '../src/shared/validation.js';
+import {
+  getMenu,
+  getPublicMenu,
+} from '../src/modules/catalog/catalog.repository.js';
 const ids = [
   '11111111-1111-4111-8111-111111111111',
   '22222222-2222-4222-8222-222222222222',
@@ -13,7 +17,12 @@ const ids = [
   '44444444-4444-4444-8444-444444444444',
 ];
 const [menuId, variantId, addonId, ingredientId] = ids;
-function mock({ inherit = false, available = true, foreign = false } = {}) {
+function mock({
+  inherit = false,
+  available = true,
+  foreign = false,
+  variants = true,
+} = {}) {
   return {
     async query(sql) {
       if (sql.includes('FROM menu_items'))
@@ -32,16 +41,20 @@ function mock({ inherit = false, available = true, foreign = false } = {}) {
       if (sql.includes('FROM menu_item_options'))
         return {
           rows: [
-            {
-              id: variantId,
-              menu_item_id: menuId,
-              kind: 'variant',
-              name: 'Large',
-              price_cents: 15000,
-              available,
-              service_prices: { delivery: 16000 },
-              inherit_recipe: inherit,
-            },
+            ...(variants
+              ? [
+                  {
+                    id: variantId,
+                    menu_item_id: menuId,
+                    kind: 'variant',
+                    name: 'Large',
+                    price_cents: 15000,
+                    available,
+                    service_prices: { delivery: 16000 },
+                    inherit_recipe: inherit,
+                  },
+                ]
+              : []),
             {
               id: addonId,
               menu_item_id: foreign ? ingredientId : menuId,
@@ -95,18 +108,46 @@ test('service prices and variant replacement recipes combine add-ons in one stoc
   ]);
   assert.equal(result.quantities.get(ingredientId), 9000);
 });
-test('inherited variant recipe keeps base ingredients while default variant price ignores base service price', async () => {
+test('inherited variant recipe keeps base ingredients while variant price ignores base service price', async () => {
   const result = await prepareItems(
     mock({ inherit: true }),
-    [
-      { menuItemId: menuId, quantity: 1, variantId, addOnIds: [addonId] },
-      { menuItemId: menuId, quantity: 1 },
-    ],
+    [{ menuItemId: menuId, quantity: 1, variantId, addOnIds: [addonId] }],
     'takeaway'
   );
   assert.equal(result.items[0].unitPriceCents, 17000);
-  assert.equal(result.items[1].unitPriceCents, 12000);
-  assert.equal(result.quantities.get(ingredientId), 4375);
+  assert.equal(result.quantities.get(ingredientId), 2375);
+});
+test('a sized dish requires a size even when every size is unavailable; unsized dishes retain base pricing', async () => {
+  for (const available of [true, false]) {
+    await assert.rejects(
+      () =>
+        prepareItems(mock({ available }), [
+          { menuItemId: menuId, quantity: 1 },
+        ]),
+      (error) =>
+        error.status === 400 && error.message === 'Choose a size for Rice.'
+    );
+  }
+  const result = await prepareItems(
+    mock({ variants: false }),
+    [{ menuItemId: menuId, quantity: 1, addOnIds: [addonId] }],
+    'takeaway'
+  );
+  assert.equal(result.items[0].unitPriceCents, 14000);
+  assert.equal(result.items[0].variant, null);
+  assert.equal(result.items[0].name, 'Rice (Extra)');
+  assert.equal(result.quantities.get(ingredientId), 2375);
+});
+test('public menu keeps the size requirement when all unavailable variants are filtered out', async () => {
+  const catalogue = await getMenu(mock());
+  assert.equal(catalogue[0].requiresVariant, true);
+  const publicMenu = await getPublicMenu(mock({ available: false }));
+  assert.equal(publicMenu[0].requiresVariant, true);
+  assert.deepEqual(publicMenu[0].variants, []);
+  assert.equal(
+    (await getPublicMenu(mock({ variants: false })))[0].requiresVariant,
+    false
+  );
 });
 test('unavailable and foreign options fail before stock or orders are written', async () => {
   await assert.rejects(
@@ -119,7 +160,7 @@ test('unavailable and foreign options fail before stock or orders are written', 
   await assert.rejects(
     () =>
       prepareItems(mock({ foreign: true }), [
-        { menuItemId: menuId, quantity: 1, addOnIds: [addonId] },
+        { menuItemId: menuId, quantity: 1, variantId, addOnIds: [addonId] },
       ]),
     /does not belong/
   );

@@ -6,7 +6,7 @@ import { roles } from '../auth/auth.js';
 import { id, parse } from '../../shared/validation.js';
 import { assert } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
-import { printConfigSchema } from './print-config.js';
+import { printConfigSchema, mergePrintConfigUpdate } from './print-config.js';
 import { claimPrinterKeysSchema } from '../kitchen/kitchens.js';
 import {
   assertPrintPermission,
@@ -58,11 +58,17 @@ printingRouter.get('/status', async (req, res) =>
   res.json(await printStatus())
 );
 printingRouter.put('/settings', roles('admin'), async (req, res) => {
-  const config = parse(printConfigSchema, req.body);
+  // Validate the payload before opening a transaction, then merge only fields
+  // introduced after older clients were deployed while holding the config lock.
+  parse(printConfigSchema, req.body);
   res.json(
     await transaction(async (db) => {
       await db.query(
         "SELECT pg_advisory_xact_lock(hashtext('tavomint-print-configuration'))"
+      );
+      const config = mergePrintConfigUpdate(
+        req.body,
+        await getPrintSettings(db)
       );
       assert(
         !config.autoPrintKot || (await printStatus(db)).activeAgents > 0,

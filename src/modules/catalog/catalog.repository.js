@@ -41,6 +41,7 @@ export async function getMenu(db = pool) {
   }
   return rows.map((row) => ({
     ...row,
+    requiresVariant: Boolean(byMenu.get(row.id)?.variants.length),
     ...(byMenu.get(row.id) || { variants: [], addOns: [] }),
   }));
 }

@@ -94,11 +94,14 @@ export async function prepareItems(db, inputItems, type = 'dine_in') {
       )
     ),
   ].sort();
-  const options = optionIds.length
+  // Read all choices after locking the parent menu items. Options are edited
+  // under an exclusive parent lock, so required sizes and selected prices are
+  // checked against the same menu configuration.
+  const options = ids.length
     ? (
         await db.query(
-          'SELECT * FROM menu_item_options WHERE id=ANY($1::uuid[]) ORDER BY id',
-          [optionIds]
+          'SELECT * FROM menu_item_options WHERE menu_item_id=ANY($1::uuid[]) ORDER BY id',
+          [ids]
         )
       ).rows
     : [];
@@ -111,9 +114,17 @@ export async function prepareItems(db, inputItems, type = 'dine_in') {
       ).rows
     : [];
   const optionMap = new Map(options.map((o) => [o.id, o]));
+  const requiresVariant = new Set(
+    options.filter((o) => o.kind === 'variant').map((o) => o.menu_item_id)
+  );
   const quantities = new Map();
   const items = inputItems.map((input) => {
     const item = menu.get(input.menuItemId);
+    assert(
+      !requiresVariant.has(item.id) || input.variantId,
+      400,
+      `Choose a size for ${item.name}.`
+    );
     const choose = (optionId, kind) => {
       const option = optionMap.get(optionId);
       assert(

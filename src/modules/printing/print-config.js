@@ -58,6 +58,42 @@ const profile = z
     footer: z.string().trim().max(300),
   })
   .strict();
+export const defaultPaymentQr = {
+  enabled: false,
+  upiId: '',
+  payeeName: '',
+};
+export const paymentQrSchema = z
+  .object({
+    enabled: z.boolean(),
+    upiId: z
+      .string()
+      .trim()
+      .max(100)
+      .refine(
+        (value) =>
+          !value || /^[a-z0-9][a-z0-9._-]*@[a-z0-9][a-z0-9.-]*$/i.test(value),
+        'Enter a UPI ID such as yourbusiness@bank, without spaces or a payment link.'
+      ),
+    payeeName: z
+      .string()
+      .trim()
+      .max(100)
+      .refine(
+        (value) => value.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(value),
+        'Payee name must be a single line without control characters.'
+      ),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.enabled) return;
+    for (const [key, message] of [
+      ['upiId', 'Enter your real UPI ID before enabling payment QR.'],
+      ['payeeName', 'Enter the receiving account or business name.'],
+    ]) {
+      if (!value[key]) ctx.addIssue({ code: 'custom', path: [key], message });
+    }
+  });
 export const printConfigSchema = z
   .object({
     logoDataUrl: z
@@ -68,12 +104,26 @@ export const printConfigSchema = z
         'Upload a PNG logo no larger than 100 KB and 1024 × 1024 pixels.'
       ),
     autoPrintKot: z.boolean(),
+    paymentQr: paymentQrSchema.default(defaultPaymentQr),
     kot: profile,
     receipt: profile
       .extend({ showAddress: z.boolean(), showPhone: z.boolean() })
       .strict(),
   })
   .strict();
+
+// Full-profile writes from older clients must not clear payment routing that
+// they cannot display. Call under the settings write lock with the raw input.
+export function mergePrintConfigUpdate(input, stored) {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return printConfigSchema.parse(input);
+  return printConfigSchema.parse({
+    ...input,
+    paymentQr: Object.hasOwn(input, 'paymentQr')
+      ? input.paymentQr
+      : (stored?.paymentQr ?? defaultPaymentQr),
+  });
+}
 export const defaultPrintConfig = printConfigSchema.parse({
   logoDataUrl: null,
   autoPrintKot: false,

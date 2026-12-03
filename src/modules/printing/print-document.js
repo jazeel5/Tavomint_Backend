@@ -1,6 +1,8 @@
 // One document renderer powers browser previews and the restaurant print agent.
 // Values are text, never templates; external images, scripts and network loads
 // are deliberately excluded from a print job.
+import { receiptPaymentQr } from './upi-qr.js';
+
 export const escapePrintHtml = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,
@@ -213,6 +215,10 @@ export function renderPrintDocument({
   const totals = kot
     ? ''
     : `<section class="totals">${pair('Subtotal', money(doc.subtotalCents))}${Number(doc.discountCents) > 0 ? pair('Discount', '−' + money(doc.discountCents)) : ''}${pair('Tax', money(doc.taxCents))}${pair('TOTAL', money(doc.totalCents), 'grand-total')}${doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}</section><section class="payment">${paragraph(human(doc.paymentStatus).toUpperCase(), 'payment-status')}${(doc.payments || []).map((p) => pair(human(p.method), money(p.amountCents))).join('')}${doc.accountBill ? pair('Collected', money(doc.accountBill.collectedCents)) + pair('Balance due', money(doc.accountBill.outstandingCents)) + paragraph(doc.accountBill.dueOn ? `Due: ${doc.accountBill.dueOn}` : '') : ''}</section>`;
+  const paymentQr = !kot && receiptPaymentQr(doc, config.paymentQr, { sample });
+  const qrSection = paymentQr
+    ? `<section class="payment-qr" aria-label="UPI payment QR">${paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title')}${paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`Amount due: ${money(paymentQr.amountCents)}`)}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${paragraph(paymentQr.payeeName, 'payment-qr-recipient')}${paragraph(paymentQr.upiId, 'payment-qr-upi')}</section>`
+    : '';
   const legacy =
     !kot &&
     !doc.invoiceIssuer &&
@@ -250,6 +256,10 @@ p{margin:0.65mm 0;white-space:pre-wrap}
 .bill-item .pair{margin:0.5mm 0 0}
 .bill-item+.bill-item,.kot-item+.kot-item{border-top:1px dashed #000}
 .totals,.payment{padding:1mm 0;border-bottom:2px solid #000}
+.payment-qr{text-align:center;padding:2mm 0;border-bottom:2px solid #000;break-inside:avoid}
+.payment-qr-title,.payment-qr-recipient{font-weight:${strongWeight}}
+.payment-qr-image{display:block;width:${paperWidth === 58 ? 46 : 52}mm;height:${paperWidth === 58 ? 46 : 52}mm;max-width:100%;object-fit:contain;image-rendering:pixelated;margin:0 auto;background:#fff}
+.payment-qr-upi{overflow-wrap:anywhere}
 .grand-total{font-size:${fontSize + 4}px;font-weight:${strongWeight};padding-top:1mm;border-top:2px solid #000}
 .payment-status,.flag{font-weight:${strongWeight}}
 .flag{border:2px solid #000;padding:0.75mm;margin:1mm 0}
@@ -260,5 +270,5 @@ p{margin:0.65mm 0;white-space:pre-wrap}
 footer{text-align:center;white-space:pre-wrap;padding-top:1.5mm;font-size:${fontSize}px;font-weight:${bodyWeight}}
 strong{font-weight:${strongWeight}}
 @media print{@page{size:portrait;margin:0 ${margin}mm}html,body{display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible}#print-document{margin:0;width:${width}mm;max-width:100%;height:auto;max-height:none;overflow:visible}}
-</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}<section class="items">${itemHeading}${items}</section>${totals}${footer}</main></body></html>`;
+</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}<section class="items">${itemHeading}${items}</section>${totals}${qrSection}${footer}</main></body></html>`;
 }

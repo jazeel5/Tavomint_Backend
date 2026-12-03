@@ -66,32 +66,33 @@ async function validateDraft(db, v, user) {
   await customerSnapshot(db, v.customerId);
   await activeAssignment(db, assignedTo);
   const itemIds = [...new Set(v.items.map((i) => i.menuItemId))];
-  if (itemIds.length)
+  if (itemIds.length) {
+    const menu = (
+      await db.query(
+        'SELECT id,name FROM menu_items WHERE id=ANY($1::uuid[]) AND NOT archived ORDER BY id FOR SHARE',
+        [itemIds]
+      )
+    ).rows;
     assert(
-      (
-        await db.query(
-          'SELECT id FROM menu_items WHERE id=ANY($1::uuid[]) AND NOT archived',
-          [itemIds]
-        )
-      ).rowCount === itemIds.length,
+      menu.length === itemIds.length,
       400,
       'A selected menu item no longer exists. Remove it before saving.'
     );
-  const optionIds = [
-    ...new Set(
-      v.items.flatMap((i) =>
-        [i.variantId, ...(i.addOnIds || [])].filter(Boolean)
-      )
-    ),
-  ];
-  if (optionIds.length) {
     const options = (
       await db.query(
-        'SELECT id,menu_item_id,kind FROM menu_item_options WHERE id=ANY($1::uuid[])',
-        [optionIds]
+        'SELECT id,menu_item_id,kind FROM menu_item_options WHERE menu_item_id=ANY($1::uuid[])',
+        [itemIds]
       )
     ).rows;
     for (const item of v.items) {
+      assert(
+        item.variantId ||
+          !options.some(
+            (o) => o.menu_item_id === item.menuItemId && o.kind === 'variant'
+          ),
+        400,
+        `Choose a size for ${menu.find((row) => row.id === item.menuItemId).name}.`
+      );
       if (item.variantId)
         assert(
           options.some(
