@@ -6,8 +6,9 @@ Frontend: [Tavomint_Frontend](https://github.com/jazeel5/Tavomint_Frontend).
 
 For customizable 80 mm KOTs/receipts and printing from mobile data, see the
 [deployment and printer setup guide](PRINTING.md). The Windows restaurant print
-service is in [print-agent](print-agent/README.md). Apply migration 014 before
-deploying this backend update; the service itself runs on the restaurant PC.
+service is in [print-agent](print-agent/README.md). The latest database schema
+includes migration 017 for kitchen routing; the service itself runs on the
+restaurant PC.
 
 ## Local development
 
@@ -40,7 +41,8 @@ npm run dev
 ```
 
 The default API address is `http://127.0.0.1:4000/api`.
-`GET /api/health` checks connectivity to the database.
+`GET /api/health` checks database connectivity and every migration expected by
+this release. A successful response includes `schema: "ready"`.
 
 For a new development database only, `npm run db:seed` creates sample restaurant
 data and an admin login using `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`.
@@ -57,6 +59,59 @@ Production requires HTTPS, `NODE_ENV=production`, a secure session secret and
 the correct public `CLIENT_ORIGIN`. Serve the frontend and proxy `/api` on the
 same public origin. Enable `TRUST_PROXY=1` only behind one trusted reverse
 proxy. The API can run independently of the frontend files.
+
+### Vercel deployment checks
+
+The repository's `vercel.json` uses native Express deployment and runs
+`npm run vercel-build` before Vercel publishes the new backend:
+
+- **Production:** apply pending migrations transactionally, then verify every
+  expected migration filename and checksum. A failure stops the deployment.
+- **Preview, development and custom environments:** only inspect the configured
+  database. The build fails if migrations are missing or changed; it never
+  migrates a database that might be shared with production. Use a separate
+  preview database and apply its migrations explicitly before deploying it.
+- **Missing database or unknown deployment environment:** fail before attempting
+  any migration. In Vercel, leave **Automatically expose System Environment
+  Variables** enabled and configure `DATABASE_URL` for the intended environment.
+
+Vercel documents the repository [build-command override](https://vercel.com/docs/project-configuration/vercel-json#buildcommand)
+and [deployment environment variables](https://vercel.com/docs/environment-variables/system-environment-variables).
+`NODE_ENV=production` alone does not authorize the migration step: preview builds
+can also use that Node setting.
+
+For an existing private production `.env.cloud`, check the schema without
+changing data:
+
+```sh
+node --env-file=.env.cloud db/check.js
+```
+
+If the live application predates this deployment gate and needs repair, back up
+the production database, verify that `.env.cloud` targets the same Neon database
+as Vercel, and run:
+
+```sh
+node --env-file=.env.cloud db/migrate.js
+node --env-file=.env.cloud db/check.js
+```
+
+For the database configured in `.env`, the equivalent commands are
+`npm run db:migrate` and the read-only `npm run db:check`. Never run the development
+seed or reset commands as a production upgrade.
+
+After adding a new SQL migration, run `npm run db:manifest` and commit the
+generated `src/generated/schema-manifest.js` with it. The build regenerates this
+static manifest so the deployed API can verify the schema without depending on
+SQL files being present in the function bundle. Unit tests detect a stale
+checked-in manifest. Runtime readiness returns an actionable HTTP 503 before
+normal requests when the database needs an update.
+
+Keep backups and use migrations compatible with the currently serving release:
+the database migration commits before the new deployment is published. A later
+build failure or Vercel rollback does not undo database changes. Do not put
+destructive schema changes into an automatic release without a separate data
+and application transition plan.
 
 Keep existing migrations unchanged; add new migration files for schema changes.
 The `db/migrations` directory contains the schema and indexes, not customer data.

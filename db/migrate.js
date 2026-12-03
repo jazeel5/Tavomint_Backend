@@ -1,8 +1,18 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
-import { pool } from '../src/db/pool.js';
-export async function migrate() {
-  const client = await pool.connect();
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { loadMigrationManifest } from './migration-manifest.js';
+import {
+  compareSchema,
+  SchemaMismatchError,
+  maintenanceErrorMessage,
+} from './schema-state.js';
+export async function migrate({ database, manifest, log = console.log } = {}) {
+  database ??= (await import('../src/db/pool.js')).pool;
+  manifest ??= await loadMigrationManifest();
+  compareSchema(manifest, []);
+  const client = await database.connect();
+  const applied = [];
+  let brokenConnection;
   try {
     await client.query('BEGIN');
     // Migrations may build large indexes. Keep the lock timeout, but do not
@@ -14,46 +24,49 @@ export async function migrate() {
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())'
     );
-    const directory = new URL('./migrations/', import.meta.url);
-    const files = (await readdir(directory))
-      .filter((f) => f.endsWith('.sql'))
-      .sort();
-    for (const name of files) {
-      const sql = await readFile(new URL(name, directory), 'utf8');
-      const checksum = createHash('sha256').update(sql).digest('hex');
-      const existing = await client.query(
-        'SELECT checksum FROM schema_migrations WHERE name=$1',
-        [name]
-      );
-      if (existing.rowCount) {
-        if (existing.rows[0].checksum !== checksum)
-          throw new Error(
-            `Applied migration ${name} was modified. Create a new migration instead.`
-          );
-        continue;
-      }
+    const rows = (
+      await client.query(
+        'SELECT name,checksum FROM schema_migrations ORDER BY name'
+      )
+    ).rows;
+    const state = compareSchema(manifest, rows);
+    if (state.mismatched.length) throw new SchemaMismatchError(state);
+    const pending = new Set(state.pending);
+    for (const { name, sql, checksum } of manifest) {
+      if (!pending.has(name)) continue;
       await client.query(sql);
       await client.query(
         'INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',
         [name, checksum]
       );
-      console.log(`Applied ${name}`);
+      applied.push(name);
     }
     await client.query('COMMIT');
+    for (const name of applied) log(`Applied ${name}`);
+    return { applied, expectedCount: manifest.length };
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      brokenConnection = rollbackError;
+    }
     throw error;
   } finally {
-    client.release();
+    client.release(brokenConnection);
   }
 }
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+if (
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === resolve(process.argv[1])
+) {
+  let pool;
   try {
-    await migrate();
+    ({ pool } = await import('../src/db/pool.js'));
+    await migrate({ database: pool });
   } catch (error) {
-    console.error('Migration failed:', error.message);
+    console.error(maintenanceErrorMessage(error));
     process.exitCode = 1;
   } finally {
-    await pool.end();
+    await pool?.end();
   }
 }

@@ -8,9 +8,15 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { config, validateConfig } from './config/env.js';
 import { pool } from './db/pool.js';
+import { createSchemaReadiness } from './db/readiness.js';
+import schemaManifest from './generated/schema-manifest.js';
 import { apiRouter } from './routes.js';
 import { printAgentRouter } from './modules/printing/printing.routes.js';
 validateConfig();
+const checkSchema = createSchemaReadiness({
+  db: pool,
+  manifest: schemaManifest,
+});
 export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', config.trustProxy ? 1 : false);
@@ -19,8 +25,9 @@ app.use(
 );
 app.use(express.json({ limit: '256kb' }));
 app.get('/api/health', async (req, res) => {
-  await pool.query('SELECT 1');
-  res.json({ ok: true, database: 'connected' });
+  res.set('Cache-Control', 'no-store');
+  await checkSchema({ fresh: true });
+  res.json({ ok: true, database: 'connected', schema: 'ready' });
 });
 app.use(
   '/api',
@@ -32,6 +39,13 @@ app.use(
     message: { error: { message: 'Too many requests. Try again shortly.' } },
   })
 );
+// Validate before session queries, staff endpoints and print-agent requests so
+// an outdated database produces one actionable response instead of SQL errors.
+app.use('/api', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  await checkSchema();
+  next();
+});
 app.use('/api/print-agent', printAgentRouter);
 const PgSession = connectPgSimple(session);
 export const sessionStore = new PgSession({
@@ -60,10 +74,6 @@ app.use(
     },
   })
 );
-app.use('/api', (req, res, next) => {
-  res.set('Cache-Control', 'no-store');
-  next();
-});
 app.use('/api', apiRouter);
 const clientDir = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 if (existsSync(`${clientDir}/index.html`)) {

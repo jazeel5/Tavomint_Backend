@@ -1,6 +1,20 @@
 import { ZodError } from 'zod';
+import { SchemaMismatchError } from '../../db/schema-state.js';
 export function errorHandler(error, req, res, next) {
   if (res.headersSent) return next(error);
+  if (error instanceof SchemaMismatchError) {
+    console.error('Database update required:', {
+      pending: error.state.pending,
+      mismatched: error.state.mismatched,
+    });
+    return res.status(503).json({
+      error: {
+        code: 'DATABASE_UPDATE_REQUIRED',
+        message:
+          'The restaurant database needs an update. Ask an administrator to finish the deployment, then retry.',
+      },
+    });
+  }
   if (error.code === 'ENOENT')
     return res.status(404).json({ error: { message: 'Resource not found.' } });
   if (error.code === '57014' || error.code === '55P03')

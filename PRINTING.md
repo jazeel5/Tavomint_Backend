@@ -18,7 +18,10 @@ The TM-T82X is supported. Reserve both IPs in the router to keep them stable.
 
 Migration `db/migrations/014_printing.sql` adds printing settings, paired agents,
 print jobs and queue indexes. It does not rewrite existing orders or invoices.
-Apply all pending migrations **before deploying the new backend**; new order
+The backend's Vercel production build now applies pending migrations and verifies
+their checksums before publishing the new deployment. Preview builds only check
+the schema and fail if it needs an update. To repair an already deployed older
+release, apply pending migrations manually using the command below. New order
 transactions check the printing configuration. Multiple-kitchen routing also
 requires migration **017**, which adds kitchen assignments, immutable KOT/job
 routes and print-agent capabilities. Existing menu items and KOTs retain the
@@ -29,6 +32,7 @@ working Neon connection. Keep that file out of Git. For an existing `.env.cloud`
 
 ```sh
 node --env-file=.env.cloud db/migrate.js
+node --env-file=.env.cloud db/check.js
 ```
 
 Use Neon's direct connection for schema migrations. This command applies pending
@@ -50,7 +54,7 @@ No printer IP, connection key or Windows service belongs in Vercel frontend
 environment variables. The LAN print agent runs on the restaurant PC, outside
 Vercel. Its separate dependencies are installed on that PC.
 
-After deployment, check `/api/health`, sign in and open **Settings**. The
+After deployment, check `/api/health` returns `schema: "ready"`, sign in and open **Settings**. The
 **Receipts & kitchen printing** panel and **Print queue** header shortcut should
 be available. If settings reports a missing printing table, check migration 014
 was applied to the same Neon database used by the deployed backend.

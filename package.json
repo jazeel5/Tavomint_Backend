@@ -10,6 +10,9 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "db:migrate": "node db/migrate.js",
+    "db:check": "node db/check.js",
+    "db:manifest": "node db/generate-manifest.js",
+    "vercel-build": "node scripts/vercel-build.js",
     "db:seed": "node db/seed.js",
     "test": "node --test test/*.test.js"
   },
