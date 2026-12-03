@@ -20,6 +20,7 @@ const settings = {
 const common = {
   customerName: 'Asha Rao',
   customerPhone: '9000012345',
+  customerAlternatePhone: '+91 90000 67890',
   customerAddress: '12 Market Road, Mangaluru',
   assignedToName: 'Ravi',
   createdByName: 'Anu',
@@ -261,6 +262,10 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
           );
         }
         assert.ok(geometry.text.includes(fixture.document.customerAddress));
+        assert.ok(geometry.text.includes('Second phone:'));
+        assert.ok(
+          geometry.text.includes(fixture.document.customerAlternatePhone)
+        );
         if (fixture.key.startsWith('updated-kot')) {
           for (const text of [
             'REMOVED',

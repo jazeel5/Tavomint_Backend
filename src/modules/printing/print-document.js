@@ -295,6 +295,9 @@ export function renderPrintDocument({
           profile.showCustomerPhone &&
             doc.customerPhone &&
             detail(`${kot ? 'Phone: ' : ''}${doc.customerPhone}`),
+          profile.showCustomerPhone &&
+            doc.customerAlternatePhone &&
+            detail(`Second phone: ${doc.customerAlternatePhone}`),
         ],
         'customer-row'
       ) +

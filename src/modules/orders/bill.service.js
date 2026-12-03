@@ -34,6 +34,10 @@ function snapshot(order) {
     tableName: order.tableName,
     customerId: order.customerId,
     customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    customerAlternatePhone: order.customerAlternatePhone,
+    customerEmail: order.customerEmail,
+    customerAddress: order.customerAddress,
     assignedTo: order.assignedTo,
     assignedToName: order.assignedToName,
     subtotalCents: order.subtotalCents,
@@ -163,7 +167,7 @@ export async function splitBill(db, sourceId, input, user) {
   const t = allocation.split;
   const child = (
     await db.query(
-      'INSERT INTO orders(type,table_id,service_table_id,table_name,customer_id,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,status,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,tax_adjustment_cents,notes,coupon_code,created_by,idempotency_key,request_hash,split_from_order_id) VALUES($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id',
+      'INSERT INTO orders(type,table_id,service_table_id,table_name,customer_id,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,status,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,tax_adjustment_cents,notes,coupon_code,created_by,idempotency_key,request_hash,split_from_order_id,customer_alternate_phone) VALUES($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING id',
       [
         source.type,
         source.table_id || source.service_table_id,
@@ -189,6 +193,7 @@ export async function splitBill(db, sourceId, input, user) {
         randomUUID(),
         hash,
         sourceId,
+        source.customer_alternate_phone,
       ]
     )
   ).rows[0];

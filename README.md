@@ -124,3 +124,16 @@ workspace remain outside this repository. Configure PostgreSQL separately
 when cloning this repository on a new computer. The `DB_*` and
 `LOCAL_DB_ADMIN_PASSWORD` example variables also support those original
 workspace tools; the API connects using `DATABASE_URL`.
+
+## Optional guest contact
+
+Customer POST/PUT accepts `optionalContact` as an email, second phone, or blank.
+It replaces the optional contact slot and returns separate `email` and
+`alternatePhone` fields. API clients may instead send `email` and/or
+`alternatePhone`; omitted contact fields remain unchanged on PUT. Supplying both
+input styles together is rejected. Migration019 adds the secondary phone to
+customers and order snapshots without changing existing emails or old print jobs.
+
+Both phone numbers are searchable and new orders copy `customerAlternatePhone`
+alongside `customerPhone`. KOT and receipt phone visibility controls both numbers.
+The Print Agent requires no update for this change.

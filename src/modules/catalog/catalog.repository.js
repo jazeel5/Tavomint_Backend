@@ -67,7 +67,7 @@ export async function getTables(db = pool) {
 }
 export async function getCustomers(db = pool) {
   return (
-    await db.query(`SELECT c.id,c.name,c.phone,c.email,c.address,c.notes,COUNT(o.id)::integer AS visits,COALESCE(SUM(o.total_cents),0)::bigint AS "totalSpentCents"
+    await db.query(`SELECT c.id,c.name,c.phone,c.email,c.alternate_phone AS "alternatePhone",c.address,c.notes,COUNT(o.id)::integer AS visits,COALESCE(SUM(o.total_cents),0)::bigint AS "totalSpentCents"
   FROM customers c LEFT JOIN orders o ON o.customer_id=c.id AND o.payment_status='paid' GROUP BY c.id ORDER BY c.name`)
   ).rows.map((r) => ({ ...r, totalSpentCents: Number(r.totalSpentCents) }));
 }

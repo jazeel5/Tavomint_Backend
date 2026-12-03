@@ -73,7 +73,7 @@ export function assertCollection(amount, outstanding) {
 async function customer(db, customerId) {
   const row = (
     await db.query(
-      'SELECT id,name,phone,email,address,notes FROM customers WHERE id=$1',
+      'SELECT id,name,phone,alternate_phone AS "alternatePhone",email,address,notes FROM customers WHERE id=$1',
       [customerId]
     )
   ).rows[0];
@@ -158,20 +158,21 @@ customerAccountsRouter.get('/customer-accounts', operate, async (req, res) => {
       await db.query(
         'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
       );
+      const phoneDigits = v.q.replace(/\D/g, '');
       const filter =
-        "WHERE $1='' OR strpos(lower(c.name),lower($1))>0 OR strpos(lower(c.phone),lower($1))>0 OR strpos(lower(c.email),lower($1))>0";
+        "WHERE $1='' OR strpos(lower(c.name),lower($1))>0 OR strpos(lower(c.phone),lower($1))>0 OR strpos(lower(c.alternate_phone),lower($1))>0 OR strpos(lower(c.email),lower($1))>0 OR ($2<>'' AND (strpos(regexp_replace(c.phone,'[^0-9]','','g'),$2)>0 OR strpos(regexp_replace(c.alternate_phone,'[^0-9]','','g'),$2)>0))";
       const total = Number(
         (
           await db.query(
             `SELECT count(*) AS total FROM customers c ${filter}`,
-            [v.q]
+            [v.q, phoneDigits]
           )
         ).rows[0].total
       );
       const rows = (
         await db.query(
-          `SELECT c.id AS "customerId",c.name,c.phone,c.email,COALESCE(a.outstanding,0)::bigint AS "outstandingCents",COALESCE(a.bill_count,0)::integer AS "creditBillsCount",COALESCE(a.open_count,0)::integer AS "openBillsCount" FROM customers c LEFT JOIN LATERAL(SELECT count(*) AS bill_count,count(*) FILTER(WHERE b.status='open') AS open_count,sum(b.total_cents-COALESCE(r.collected,0)) FILTER(WHERE b.status='open') AS outstanding FROM customer_credit_orders b LEFT JOIN LATERAL(SELECT sum(amount_cents) AS collected FROM customer_account_receipts WHERE credit_order_id=b.id AND voided_at IS NULL)r ON true WHERE b.customer_id=c.id)a ON true ${filter} ORDER BY c.name,c.id LIMIT $2 OFFSET $3`,
-          [v.q, v.pageSize, (v.page - 1) * v.pageSize]
+          `SELECT c.id AS "customerId",c.name,c.phone,c.alternate_phone AS "alternatePhone",c.email,COALESCE(a.outstanding,0)::bigint AS "outstandingCents",COALESCE(a.bill_count,0)::integer AS "creditBillsCount",COALESCE(a.open_count,0)::integer AS "openBillsCount" FROM customers c LEFT JOIN LATERAL(SELECT count(*) AS bill_count,count(*) FILTER(WHERE b.status='open') AS open_count,sum(b.total_cents-COALESCE(r.collected,0)) FILTER(WHERE b.status='open') AS outstanding FROM customer_credit_orders b LEFT JOIN LATERAL(SELECT sum(amount_cents) AS collected FROM customer_account_receipts WHERE credit_order_id=b.id AND voided_at IS NULL)r ON true WHERE b.customer_id=c.id)a ON true ${filter} ORDER BY c.name,c.id LIMIT $3 OFFSET $4`,
+          [v.q, phoneDigits, v.pageSize, (v.page - 1) * v.pageSize]
         )
       ).rows;
       return {

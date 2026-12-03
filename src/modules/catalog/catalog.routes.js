@@ -15,6 +15,7 @@ import {
 } from './catalog.repository.js';
 import { getOrderHistory } from '../orders/orders.repository.js';
 import { activeAssignment } from '../orders/order.service.js';
+import { mergeCustomerContact } from './customer-contact.js';
 import {
   createKitchenSchema,
   updateKitchenSchema,
@@ -362,9 +363,17 @@ catalogRouter.delete('/tables/:id', manage, async (req, res) => {
 catalogRouter.post('/customers', serve, async (req, res) => {
   const v = parse(schemas.customer, req.body);
   const result = await transaction(async (db) => {
+    const contact = mergeCustomerContact(v);
     const { rows } = await db.query(
-      'INSERT INTO customers(name,phone,email,address,notes) VALUES($1,$2,$3,$4,$5) RETURNING id,name,phone,email,address,notes',
-      [v.name, v.phone, v.email, v.address || '', v.notes || '']
+      'INSERT INTO customers(name,phone,email,alternate_phone,address,notes) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,phone,email,alternate_phone AS "alternatePhone",address,notes',
+      [
+        v.name,
+        v.phone,
+        contact.email,
+        contact.alternatePhone,
+        v.address || '',
+        v.notes || '',
+      ]
     );
     await audit(db, req.user.id, 'customer.created', 'customer', rows[0].id);
     return { ...rows[0], visits: 0, totalSpentCents: 0 };
@@ -375,9 +384,25 @@ catalogRouter.put('/customers/:id', serve, async (req, res) => {
   const itemId = parse(id, req.params.id),
     v = parse(schemas.customer, req.body);
   const result = await transaction(async (db) => {
+    const current = (
+      await db.query(
+        'SELECT email,alternate_phone AS "alternatePhone" FROM customers WHERE id=$1 FOR UPDATE',
+        [itemId]
+      )
+    ).rows[0];
+    assert(current, 404, 'Customer not found.');
+    const contact = mergeCustomerContact(v, current);
     const result = await db.query(
-      'UPDATE customers SET name=$1,phone=$2,email=$3,address=COALESCE($5,address),notes=COALESCE($6,notes) WHERE id=$4 RETURNING id',
-      [v.name, v.phone, v.email, itemId, v.address ?? null, v.notes ?? null]
+      'UPDATE customers SET name=$1,phone=$2,email=$3,address=COALESCE($5,address),notes=COALESCE($6,notes),alternate_phone=$7 WHERE id=$4 RETURNING id',
+      [
+        v.name,
+        v.phone,
+        contact.email,
+        itemId,
+        v.address ?? null,
+        v.notes ?? null,
+        contact.alternatePhone,
+      ]
     );
     assert(result.rowCount, 404, 'Customer not found.');
     await audit(db, req.user.id, 'customer.updated', 'customer', itemId);

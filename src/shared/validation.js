@@ -129,6 +129,18 @@ export const phoneSchema = z
       /^\+?[\d ().-]+$/.test(value) && digits.length >= 7 && digits.length <= 15
     );
   }, 'Enter a phone number with 7–15 digits, or leave it blank.');
+export const optionalContactSchema = z
+  .string()
+  .trim()
+  .max(200, 'Use at most 200 characters for an optional contact.')
+  .refine(
+    (value) =>
+      value === '' ||
+      email.safeParse(value).success ||
+      phoneSchema.safeParse(value).success,
+    'Enter a valid email address or phone number, or leave it blank.'
+  )
+  .transform((value) => (value.includes('@') ? value.toLowerCase() : value));
 const couponCode = z
   .string()
   .trim()
@@ -176,11 +188,26 @@ export const schemas = {
     .object({
       name,
       phone: phoneSchema.default(''),
-      email: optionalEmailSchema.default(''),
+      email: optionalEmailSchema.optional(),
+      alternatePhone: phoneSchema.optional(),
+      optionalContact: optionalContactSchema.optional(),
       address: text.optional(),
       notes: text.optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((value, ctx) => {
+      if (
+        Object.hasOwn(value, 'optionalContact') &&
+        (Object.hasOwn(value, 'email') ||
+          Object.hasOwn(value, 'alternatePhone'))
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['optionalContact'],
+          message:
+            'Use the optional contact field or separate contact fields, not both.',
+        });
+    }),
   inventory: z
     .object({
       name,

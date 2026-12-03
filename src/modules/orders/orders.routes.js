@@ -113,7 +113,7 @@ ordersRouter.patch('/:id/metadata', serve, async (req, res) => {
     if (v.customerId !== undefined) {
       const customer = await customerSnapshot(db, v.customerId);
       await db.query(
-        'UPDATE orders SET customer_id=$1,customer_name=$2,customer_phone=$3,customer_email=$4,customer_address=$5,customer_notes=$6 WHERE id=$7',
+        'UPDATE orders SET customer_id=$1,customer_name=$2,customer_phone=$3,customer_email=$4,customer_address=$5,customer_notes=$6,customer_alternate_phone=$7 WHERE id=$8',
         [
           v.customerId,
           customer.name,
@@ -121,6 +121,7 @@ ordersRouter.patch('/:id/metadata', serve, async (req, res) => {
           customer.email,
           customer.address,
           customer.notes,
+          customer.alternatePhone,
           orderId,
         ]
       );

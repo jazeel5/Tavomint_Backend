@@ -74,7 +74,7 @@ export async function loadPrintSource(db, kind, sourceId) {
   );
   if (kind === 'kot') {
     const { rows } = await db.query(
-      'SELECT customer_name AS "customerName",customer_phone AS "customerPhone",customer_address AS "customerAddress" FROM orders WHERE id=$1',
+      'SELECT customer_name AS "customerName",customer_phone AS "customerPhone",customer_alternate_phone AS "customerAlternatePhone",customer_address AS "customerAddress" FROM orders WHERE id=$1',
       [document.orderId]
     );
     Object.assign(document, rows[0]);

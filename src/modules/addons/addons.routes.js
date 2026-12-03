@@ -60,7 +60,7 @@ export function loyaltyReverseEarn(balance, debt, amount) {
 export const loyaltyEarnedPoints = (totalCents) =>
   Math.floor(totalCents / 10000);
 
-const accountSelect = `SELECT c.id AS "customerId",c.name AS "customerName",c.phone,
+const accountSelect = `SELECT c.id AS "customerId",c.name AS "customerName",c.phone,c.alternate_phone AS "alternatePhone",
  COALESCE(a.balance_points,0)::integer AS "balancePoints",
  COALESCE(a.reversal_debt_points,0)::integer AS "reversalDebtPoints"
  FROM customers c LEFT JOIN loyalty_accounts a ON a.customer_id=c.id`;

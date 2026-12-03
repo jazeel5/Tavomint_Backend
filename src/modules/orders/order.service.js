@@ -38,10 +38,17 @@ export async function activeAssignment(db, userId) {
 }
 export async function customerSnapshot(db, customerId) {
   if (!customerId)
-    return { name: null, phone: null, email: null, address: null, notes: null };
+    return {
+      name: null,
+      phone: null,
+      alternatePhone: '',
+      email: null,
+      address: null,
+      notes: null,
+    };
   const customer = (
     await db.query(
-      'SELECT name,phone,email,address,notes FROM customers WHERE id=$1 FOR SHARE',
+      'SELECT name,phone,alternate_phone AS "alternatePhone",email,address,notes FROM customers WHERE id=$1 FOR SHARE',
       [customerId]
     )
   ).rows[0];
@@ -313,7 +320,7 @@ export async function createOrder(db, v, user, { draftId } = {}) {
   }
   const totals = calculateTotals(items, discountCents, settings.taxRateBps);
   const { rows } = await db.query(
-    'INSERT INTO orders(type,table_id,customer_id,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,notes,created_by,idempotency_key,request_hash,table_name,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,coupon_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *',
+    'INSERT INTO orders(type,table_id,customer_id,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,notes,created_by,idempotency_key,request_hash,table_name,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,coupon_code,customer_alternate_phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *',
     [
       v.type,
       v.tableId || null,
@@ -336,6 +343,7 @@ export async function createOrder(db, v, user, { draftId } = {}) {
       assigned?.id || null,
       assigned?.name || null,
       coupon?.code || null,
+      customer.alternatePhone,
     ]
   );
   const order = rows[0];

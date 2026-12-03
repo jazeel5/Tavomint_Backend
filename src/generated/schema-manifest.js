@@ -73,5 +73,9 @@ export default [
   {
     "name": "018_kot_change_context.sql",
     "checksum": "3344ac8e1f33da7c8fea6815b0dfd985d9e70b4631b17ad053e9cb220dc7ddb9"
+  },
+  {
+    "name": "019_customer_alternate_phone.sql",
+    "checksum": "5bc134ac1c0df9b5520bdb7a0bf2d4f6806482f5fb2c77211cca85158ddd50d6"
   }
 ];
