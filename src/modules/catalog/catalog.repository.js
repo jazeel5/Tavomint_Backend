@@ -17,9 +17,9 @@ export async function getCategories(db = pool) {
 }
 export async function getMenu(db = pool) {
   const { rows } =
-    await db.query(`SELECT m.id,m.category_id AS "categoryId",m.name,m.description,m.price_cents AS "priceCents",m.is_veg AS "isVeg",m.available,m.emoji,m.short_code AS "shortCode",m.service_prices AS "servicePrices",
+    await db.query(`SELECT m.id,m.category_id AS "categoryId",m.kitchen_id AS "kitchenId",k.name AS "kitchenName",m.name,m.description,m.price_cents AS "priceCents",m.is_veg AS "isVeg",m.available,m.emoji,m.short_code AS "shortCode",m.service_prices AS "servicePrices",
   COALESCE((SELECT json_agg(json_build_object('inventoryId',r.inventory_id,'quantity',r.quantity)) FROM recipes r WHERE r.menu_item_id=m.id),'[]'::json) AS recipe
-  FROM menu_items m WHERE NOT m.archived ORDER BY m.name`);
+  FROM menu_items m JOIN kitchens k ON k.id=m.kitchen_id WHERE NOT m.archived ORDER BY m.name`);
   const options = rows.length
     ? (
         await db.query(

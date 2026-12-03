@@ -7,6 +7,7 @@ import { id, parse } from '../../shared/validation.js';
 import { assert } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
 import { printConfigSchema } from './print-config.js';
+import { claimPrinterKeysSchema } from '../kitchen/kitchens.js';
 import {
   assertPrintPermission,
   financialPrintRoles,
@@ -47,7 +48,7 @@ const pageNumber = (fallback, max) =>
     .optional()
     .transform((value) => value ?? fallback);
 const agentColumns =
-  'id,name,active,created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt"';
+  'id,name,active,printer_keys AS "printerKeys",created_at AS "createdAt",last_seen_at AS "lastSeenAt",revoked_at AS "revokedAt"';
 export const printingRouter = Router();
 
 printingRouter.get('/settings', async (req, res) =>
@@ -333,9 +334,14 @@ printAgentRouter.use(async (req, res, next) => {
   next();
 });
 printAgentRouter.post('/claim', async (req, res) => {
-  const v = parse(z.object({ instanceId: id }).strict(), req.body);
+  const v = parse(
+    z.object({ instanceId: id, printerKeys: claimPrinterKeysSchema }).strict(),
+    req.body
+  );
   res.json(
-    await transaction((db) => claimPrintJob(db, req.printAgentId, v.instanceId))
+    await transaction((db) =>
+      claimPrintJob(db, req.printAgentId, v.instanceId, v.printerKeys)
+    )
   );
 });
 printAgentRouter.post('/jobs/:id/start', async (req, res) => {

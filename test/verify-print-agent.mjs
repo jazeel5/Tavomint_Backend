@@ -11,17 +11,18 @@ import { PrintWorker } from '../print-agent/src/worker.js';
 import { sendToPrinter } from '../print-agent/src/transport.js';
 
 // Only called inside the parent harness's disposable database. These TCP
-// listeners simulate two printers on loopback; restaurant LAN IPs are never used.
+// listeners simulate kitchen and billing printers on loopback; restaurant LAN
+// IPs are never used.
 export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
-  await test('Real print agent renders cloud jobs, routes two TCP outputs and recovers a lost acknowledgement without duplicate output', async () => {
+  await test('Real print agent renders three isolated kitchen tickets and one bill to four TCP printers, recovering a lost acknowledgement without duplicate output', async () => {
     const originalConfig = await admin.call('GET', '/printing/settings');
     const directory = await mkdtemp(join(tmpdir(), 'tavomint-agent-e2e-'));
-    const received = { kot: [], receipt: [] },
+    const received = { kot: [], receipt: [], agent_juice: [], agent_fast: [] },
       servers = [];
     let journal, renderer, agent;
     try {
       const printers = {};
-      for (const kind of ['kot', 'receipt']) {
+      for (const kind of Object.keys(received)) {
         const server = net.createServer((socket) => {
           const chunks = [];
           socket.on('data', (chunk) => chunks.push(chunk));
@@ -34,6 +35,41 @@ export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
         servers.push(server);
         printers[kind] = { host: '127.0.0.1', port: server.address().port };
       }
+      const stations = [];
+      for (const [name, printerKey] of [
+        ['TCP juice kitchen', 'agent_juice'],
+        ['TCP fast food kitchen', 'agent_fast'],
+      ]) {
+        const kitchen = await admin.call(
+          'POST',
+          '/kitchens',
+          { name, printerKey },
+          201
+        );
+        const item = await admin.call(
+          'POST',
+          '/menu-items',
+          {
+            categoryId: menu.categoryId,
+            name: `${name} exclusive dish`,
+            description: '',
+            priceCents: 10000,
+            isVeg: true,
+            available: true,
+            emoji: '🍽️',
+            recipe: [],
+            kitchenId: kitchen.id,
+          },
+          201
+        );
+        stations.push({ kitchen, item });
+      }
+      const expectedDishes = {
+        kot: menu.name,
+        ...Object.fromEntries(
+          stations.map(({ kitchen, item }) => [kitchen.printerKey, item.name])
+        ),
+      };
       agent = await admin.call(
         'POST',
         '/printing/agents',
@@ -55,11 +91,16 @@ export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
               quantity: 1,
               notes: 'Network render verification',
             },
+            ...stations.map(({ item }) => ({
+              menuItemId: item.id,
+              quantity: 1,
+            })),
           ],
           idempotencyKey: randomUUID(),
         },
         201
       );
+      assert.equal(order.kotTickets.length, 3);
       await admin.call(
         'POST',
         '/printing/jobs',
@@ -90,7 +131,18 @@ export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
       const worker = new PrintWorker({
         cloud,
         journal,
-        renderer,
+        renderer: {
+          render: async (job) => {
+            for (const [key, name] of Object.entries(expectedDishes)) {
+              assert.equal(
+                job.html.includes(name),
+                job.kind === 'receipt' || job.printerKey === key,
+                `${job.printerKey} must contain only its assigned dishes; checking ${name}`
+              );
+            }
+            return renderer.render(job);
+          },
+        },
         send: sendToPrinter,
         printers,
         log: () => {},
@@ -98,11 +150,13 @@ export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
       await assert.rejects(worker.tick(), /Simulated lost acknowledgement/);
       assert.equal(journal.pending.size, 1);
       assert.equal([...journal.pending.values()][0].status, 'sent');
-      // Recovery first repeats only the acknowledgement, then prints the bill.
-      assert.equal(await worker.tick(), true);
+      // Recovery first repeats only the acknowledgement, then sends the other
+      // two kitchen tickets and the bill, without repeating any kitchen output.
+      for (let remaining = 0; remaining < 3; remaining++)
+        assert.equal(await worker.tick(), true);
       assert.equal(await worker.tick(), false);
       assert.equal(journal.pending.size, 0);
-      for (const kind of ['kot', 'receipt']) {
+      for (const kind of Object.keys(received)) {
         assert.equal(
           received[kind].length,
           1,
@@ -119,9 +173,10 @@ export async function verifyPrintAgent({ test, admin, menu, baseUrl }) {
         await admin.call('GET', '/printing/jobs?pageSize=100')
       ).items.filter(
         (job) =>
-          job.sourceId === order.id || job.sourceId === order.kotTickets[0].id
+          job.sourceId === order.id ||
+          order.kotTickets.some((ticket) => ticket.id === job.sourceId)
       );
-      assert.equal(jobs.length, 2);
+      assert.equal(jobs.length, 4);
       assert.ok(jobs.every((job) => job.status === 'sent'));
     } finally {
       await renderer?.close();

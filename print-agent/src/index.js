@@ -33,6 +33,11 @@ try {
   console.log(
     'Tavomint print service is running. Keep this PC awake and connected to the restaurant LAN.'
   );
+  console.log(
+    `Configured printers: ${Object.entries(config.printers)
+      .map(([key, printer]) => `${key} (${printer.host}:${printer.port})`)
+      .join(', ')}.`
+  );
   let failures = 0;
   while (!stop) {
     let wait = config.pollMs;

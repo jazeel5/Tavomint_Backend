@@ -2,7 +2,7 @@
 
 This small program runs on the **Windows PC inside the restaurant**. A phone outside the restaurant sends a print job to Tavomint; this program receives the job over HTTPS and sends it to the correct LAN printer. It works independently of an open browser tab. There is no inbound web server and no router port forwarding.
 
-**The PC must be on, signed in, awake and online. Both printers must be powered on and reachable from this PC.** When the PC is offline, jobs wait in the cloud. An expired or cancelled job is not printed. Enabling automatic KOT printing in Tavomint creates a job when an order is sent to the kitchen; bill printing is requested from the receipt screen.
+**The PC must be on, signed in, awake and online. All configured printers must be powered on and reachable from this PC.** When the PC is offline, jobs wait in the cloud. An expired or cancelled job is not printed. Enabling automatic KOT printing in Tavomint creates a job for each kitchen receiving items in the order; bill printing is requested from the receipt screen.
 
 ## First installation on Windows
 
@@ -40,6 +40,62 @@ This small program runs on the **Windows PC inside the restaurant**. A phone out
 7. Confirm the service shows connected in Tavomint. Use a **test KOT and a test receipt**, check which printer receives each, and check the 80 mm layout before turning on automatic KOT printing. The first test uses real paper. Do not press Print again while a job is pending.
 8. Optionally run `.\Install-Startup.ps1`. The program starts in a minimized window at the next sign-in for this Windows user. It is **not a Windows system service** and cannot run while that user is signed out. Set Windows power settings to keep the restaurant PC awake during opening hours. `.\Remove-Startup.ps1` removes this startup entry.
 
+## Separate KOT printers for multiple kitchens
+
+One Windows PC can send tickets to the food, juice and fast-food printers. Each
+menu item belongs to one kitchen. A mixed order produces a separate KOT for each
+assigned kitchen, containing only that kitchen's dishes. The customer bill still
+contains every ordered item and goes to the billing printer.
+
+1. Deploy the matching backend/frontend and apply migration **017** before using
+   multiple kitchens. Update this print-agent folder on the restaurant PC while
+   the agent is stopped. Preserve the existing private `.env` and journal folder.
+2. In **Settings → Kitchens & KOT routing**, rename the existing **Main kitchen** to **Food kitchen** if that
+   is its purpose. It keeps printer key `kot` and uses `KOT_PRINTER_HOST`.
+   Create **Juice kitchen** with key `juice` and **Fast food kitchen** with key
+   `fast_food`. The printer key is a permanent identifier; renaming a kitchen
+   does not change its key.
+3. Edit `.env` and add the other printers as a **single line of JSON**:
+
+   ```dotenv
+   KOT_PRINTER_HOST=192.168.1.15
+   KOT_PRINTER_PORT=9100
+   BILL_PRINTER_HOST=192.168.1.135
+   BILL_PRINTER_PORT=9100
+   KITCHEN_PRINTERS={"juice":{"host":"192.168.1.20","port":9100},"fast_food":{"host":"192.168.1.21","port":9100}}
+   ```
+
+   **The `.20` and `.21` addresses are examples.** Replace them with the actual
+   juice and fast-food printer addresses. Do not copy the same IP to different
+   kitchens unless they deliberately share a physical printer. Printer hosts
+   must be private LAN IPv4 addresses; `port` is an optional number, defaulting
+   to 9100. Up to 20 additional kitchen mappings are supported. Keys use a
+   lowercase letter followed by lowercase letters, numbers, `_` or `-`, up to
+   40 characters. `kot` and `receipt` are reserved and cannot appear in this map.
+
+4. Restart the print agent. Its startup message lists each configured key and
+   local destination. Tavomint receives only these keys, never the printer IPs.
+   Confirm every desired kitchen key appears under the connected print service.
+5. In **Menu → Edit item → Kitchen**, assign each menu item to its preparation kitchen: for example, orange juice
+   to Juice kitchen, biriyani to Food kitchen and a burger to Fast food kitchen.
+   Existing items remain in Main/Food kitchen until reassigned. Assignments
+   apply to future KOTs; previously sent tickets and removal notices keep the
+   original kitchen.
+6. Enable **Automatically print every new KOT** in Settings and save. Send a
+   small mixed test order and check the three physical tickets. A new KOT
+   is queued only for kitchens that have items in that send.
+
+If a kitchen key is not configured on an online agent, that kitchen's jobs stay
+queued. They are **never redirected to the default kitchen or bill printer**.
+Older agents only claim `kot` and `receipt` jobs, so updating just the website is
+not enough to print other kitchens. Keep the existing agent state when upgrading
+so pending acknowledgements and duplicate-output protection are preserved.
+
+When adding or removing kitchen mappings, stop the agent, update `.env`, then
+restart. Do not remove a mapping while that kitchen still has pending tickets.
+Keep one active agent responsible for each physical printer; do not duplicate
+the same keys across multiple restaurant PCs.
+
 ## Paper, text and logos
 
 Tavomint's KOT/receipt settings control restaurant name, optional logo, font sizes and displayed details. The server creates the print document; Chromium renders it at the printer's resolution so Unicode text and embedded logos do not depend on a printer character encoding. This service supports Epson TM-T82X-compatible ESC/POS LAN printing on TCP 9100, with **576 printable dots for 80 mm paper** or **420 dots for 58 mm paper**. Paper width comes from each document's print settings. Use 80 mm for your current rolls.
@@ -53,7 +109,7 @@ The service sends the receipt directly to the printer, so the browser's A4 print
 - A refused connection before any bytes were sent is **Failed**. A disconnect after transmission starts, or a crash during transmission, is **Uncertain**. Uncertain jobs are never automatically printed again. Check the paper first, then request a deliberate reprint in Tavomint if needed; a reprint can produce a duplicate.
 - A lost cloud acknowledgement is retried without resending the document. After restart, outcomes are recovered from the journal. The service stops rather than guessing if a duplicate job ID, invalid key or lease conflict is found.
 - Keep the state directory (`%LOCALAPPDATA%\Tavomint\PrintAgent` by default). Do not delete it to clear an error: it records which jobs might already have printed. Do not use a network share or OneDrive-synced folder for state. For PC replacement, stop the old agent, revoke its key, review pending/uncertain jobs, then create a new key on the new PC.
-- Only one instance can use a local state directory. After an unclean crash, wait at least **60 seconds** before restarting so its lock can expire. Keep one active service key/PC for this printer pair; do not clone its `.env` or state directory onto another PC.
+- Only one instance can use a local state directory. After an unclean crash, wait at least **60 seconds** before restarting so its lock can expire. Keep one active service key/PC for these printers; do not clone its `.env` or state directory onto another PC.
 
 ## Troubleshooting
 
@@ -62,6 +118,9 @@ The service sends the receipt directly to the printer, so the browser's A4 print
 | No jobs print                         | PC is awake and signed in; Start.ps1 is running; internet connection; service key enabled; backend URL ends in `/api/print-agent`.                     |
 | Connection refused / failed           | Correct printer IP, printer power and LAN, port 9100 enabled. The PC and printers must be able to communicate; guest Wi-Fi often blocks local devices. |
 | KOT goes to bill printer              | Correct the two `.env` IP assignments and restart the service.                                                                                         |
+| One kitchen stays queued              | Match its printer key in Tavomint with `KITCHEN_PRINTERS`, install the updated agent, and restart. Confirm the key appears on the connected service.   |
+| Kitchen receives the wrong dishes     | Check each menu item's kitchen assignment. Historical tickets keep the kitchen selected when they were sent.                                           |
+| Printer key missing or incompatible   | Check the agent's kitchen mappings before an explicit retry. The agent never falls back to another printer for an unknown key.                         |
 | Sent, but no paper                    | Check roll, cover/error lights and printer queue. Check for delayed output before requesting a reprint.                                                |
 | Uncertain                             | Inspect the physical printer output first. Use the website's explicit reprint action only if needed.                                                   |
 | Key/lease error                       | Stop extra service copies; check the key in settings. If revoked, create a new key and replace `.env`, then restart. Keep the journal.                 |

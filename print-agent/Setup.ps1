@@ -22,5 +22,6 @@ Write-Host 'Installed. Edit the .env file now:'
 Write-Host '1. Paste your PRINT_AGENT_TOKEN from Tavomint printer settings.'
 Write-Host '2. Enter the KOT printer LAN IP in KOT_PRINTER_HOST.'
 Write-Host '3. Enter the bill printer LAN IP in BILL_PRINTER_HOST.'
-Write-Host '4. Save, close Notepad, then run .\Start.ps1.'
+Write-Host '4. For more kitchens, add KITCHEN_PRINTERS as the one-line JSON example shows. Match the printer keys in Tavomint settings.'
+Write-Host '5. Save, close Notepad, then run .\Start.ps1. Startup validates every configured key and LAN IP.'
 Start-Process notepad.exe -ArgumentList ('"' + (Join-Path $PSScriptRoot '.env') + '"')

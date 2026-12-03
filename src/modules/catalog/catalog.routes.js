@@ -15,6 +15,13 @@ import {
 } from './catalog.repository.js';
 import { getOrderHistory } from '../orders/orders.repository.js';
 import { activeAssignment } from '../orders/order.service.js';
+import {
+  createKitchenSchema,
+  updateKitchenSchema,
+  getKitchens,
+  kitchenColumns,
+  lockKitchenConfiguration,
+} from '../kitchen/kitchens.js';
 export const catalogRouter = Router();
 catalogRouter.get('/bootstrap', async (req, res) => {
   const kitchen = req.user.role === 'kitchen';
@@ -26,6 +33,7 @@ catalogRouter.get('/bootstrap', async (req, res) => {
     customers,
     inventory,
     assignableStaff,
+    kitchens,
   ] = await Promise.all([
     getSettings(),
     getCategories(),
@@ -34,6 +42,7 @@ catalogRouter.get('/bootstrap', async (req, res) => {
     kitchen ? [] : getCustomers(),
     kitchen || req.user.role === 'waiter' ? [] : getInventory(),
     getAssignableStaff(),
+    getKitchens(),
   ]);
   res.json({
     user: req.user,
@@ -45,7 +54,84 @@ catalogRouter.get('/bootstrap', async (req, res) => {
     customers,
     inventory,
     assignableStaff,
+    kitchens,
   });
+});
+catalogRouter.get('/kitchens', async (req, res) =>
+  res.json(await getKitchens())
+);
+catalogRouter.post('/kitchens', manage, async (req, res) => {
+  const v = parse(createKitchenSchema, req.body);
+  const kitchen = await transaction(async (db) => {
+    await lockKitchenConfiguration(db);
+    assert(
+      !(
+        await db.query(
+          'SELECT 1 FROM kitchens WHERE lower(btrim(name))=lower($1) OR printer_key=$2',
+          [v.name, v.printerKey]
+        )
+      ).rowCount,
+      409,
+      'That kitchen name or printer key is already in use.'
+    );
+    const row = (
+      await db.query(
+        `INSERT INTO kitchens(name,printer_key) VALUES($1,$2) RETURNING ${kitchenColumns}`,
+        [v.name, v.printerKey]
+      )
+    ).rows[0];
+    await audit(db, req.user.id, 'kitchen.created', 'kitchen', row.id);
+    return row;
+  });
+  res.status(201).json(kitchen);
+});
+catalogRouter.put('/kitchens/:id', manage, async (req, res) => {
+  const kitchenId = parse(id, req.params.id),
+    v = parse(updateKitchenSchema, req.body);
+  const kitchen = await transaction(async (db) => {
+    await lockKitchenConfiguration(db);
+    const current = (
+      await db.query('SELECT * FROM kitchens WHERE id=$1 FOR UPDATE', [
+        kitchenId,
+      ])
+    ).rows[0];
+    assert(current, 404, 'Kitchen not found.');
+    assert(
+      v.active || !current.is_default,
+      409,
+      'The default kitchen must remain active.'
+    );
+    if (!v.active)
+      assert(
+        !(
+          await db.query(
+            'SELECT 1 FROM menu_items WHERE kitchen_id=$1 AND NOT archived LIMIT 1',
+            [kitchenId]
+          )
+        ).rowCount,
+        409,
+        'Move this kitchen’s menu items to another active kitchen before deactivating it.'
+      );
+    assert(
+      !(
+        await db.query(
+          'SELECT 1 FROM kitchens WHERE lower(btrim(name))=lower($1) AND id<>$2',
+          [v.name, kitchenId]
+        )
+      ).rowCount,
+      409,
+      'That kitchen name is already in use.'
+    );
+    const row = (
+      await db.query(
+        `UPDATE kitchens SET name=$1,active=$2,updated_at=now() WHERE id=$3 RETURNING ${kitchenColumns}`,
+        [v.name, v.active, kitchenId]
+      )
+    ).rows[0];
+    await audit(db, req.user.id, 'kitchen.updated', 'kitchen', kitchenId);
+    return row;
+  });
+  res.json(kitchen);
 });
 catalogRouter.get('/categories', async (req, res) =>
   res.json(await getCategories())
@@ -96,6 +182,25 @@ catalogRouter.delete('/categories/:id', manage, async (req, res) => {
   res.json({ ok: true });
 });
 async function saveMenu(db, v, itemId) {
+  await lockKitchenConfiguration(db);
+  let kitchenId = v.kitchenId;
+  if (itemId) {
+    const current = (
+      await db.query(
+        'SELECT kitchen_id FROM menu_items WHERE id=$1 AND NOT archived FOR UPDATE',
+        [itemId]
+      )
+    ).rows[0];
+    assert(current, 404, 'Menu item not found.');
+    kitchenId ??= current.kitchen_id;
+  }
+  const kitchen = (
+    await db.query(
+      'SELECT id,active FROM kitchens WHERE id=COALESCE($1::uuid,default_kitchen_id()) FOR SHARE',
+      [kitchenId || null]
+    )
+  ).rows[0];
+  assert(kitchen?.active, 400, 'Choose an active kitchen for this menu item.');
   assert(
     new Set(v.recipe.map((r) => r.inventoryId)).size === v.recipe.length,
     400,
@@ -103,7 +208,7 @@ async function saveMenu(db, v, itemId) {
   );
   if (itemId) {
     const result = await db.query(
-      'UPDATE menu_items SET category_id=$1,name=$2,description=$3,price_cents=$4,is_veg=$5,available=$6,emoji=$7 WHERE id=$8 AND NOT archived RETURNING id',
+      'UPDATE menu_items SET category_id=$1,name=$2,description=$3,price_cents=$4,is_veg=$5,available=$6,emoji=$7,kitchen_id=$9 WHERE id=$8 AND NOT archived RETURNING id',
       [
         v.categoryId,
         v.name,
@@ -113,13 +218,14 @@ async function saveMenu(db, v, itemId) {
         v.available,
         v.emoji,
         itemId,
+        kitchen.id,
       ]
     );
     assert(result.rowCount, 404, 'Menu item not found.');
     await db.query('DELETE FROM recipes WHERE menu_item_id=$1', [itemId]);
   } else {
     const result = await db.query(
-      'INSERT INTO menu_items(category_id,name,description,price_cents,is_veg,available,emoji) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+      'INSERT INTO menu_items(category_id,name,description,price_cents,is_veg,available,emoji,kitchen_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
       [
         v.categoryId,
         v.name,
@@ -128,6 +234,7 @@ async function saveMenu(db, v, itemId) {
         v.isVeg,
         v.available,
         v.emoji,
+        kitchen.id,
       ]
     );
     itemId = result.rows[0].id;

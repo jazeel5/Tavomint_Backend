@@ -18,8 +18,11 @@ The TM-T82X is supported. Reserve both IPs in the router to keep them stable.
 
 Migration `db/migrations/014_printing.sql` adds printing settings, paired agents,
 print jobs and queue indexes. It does not rewrite existing orders or invoices.
-Apply it **before deploying the new backend**; new order transactions now check
-the printing configuration.
+Apply all pending migrations **before deploying the new backend**; new order
+transactions check the printing configuration. Multiple-kitchen routing also
+requires migration **017**, which adds kitchen assignments, immutable KOT/job
+routes and print-agent capabilities. Existing menu items and KOTs retain the
+default `kot` printer route; customer bills retain `receipt`.
 
 From the backend folder, use your private production environment file with the
 working Neon connection. Keep that file out of Git. For an existing `.env.cloud`:
@@ -61,9 +64,11 @@ was applied to the same Neon database used by the deployed backend.
    Enable **Show restaurant logo** in both the KOT and receipt profiles, then
    choose **Save print settings**. Uploading alone does not save the logo.
    An administrator can remove the logo or hide it independently on either copy.
-3. Keep both paper profiles at **80 mm**. KOT text defaults to **Large** and
-   receipt text to **Standard**. Each has separate text size, visible fields and
-   footer settings. Preview each before saving.
+3. Keep both paper profiles at **80 mm**. Both default to **Standard — 14 px**.
+   The other choices are **Compact — 12 px** and **Large — 16 px**. Each has
+   separate text size, visible fields and footer settings. Preview before saving.
+   Existing saved 14/16 px selections are retained; older 18 px settings are
+   read as 16 px. Choose Standard and save if you want to change a saved profile.
 4. Save print settings. New jobs use them. Existing queued jobs keep the layout
    captured when the job was requested.
 
@@ -71,20 +76,27 @@ Issued invoices retain the original restaurant identity recorded when they were
 settled. Updating the restaurant name applies to new documents; it does not
 rewrite historical invoice issuers.
 
-### Compact paper length
+### Portrait layout and paper spacing
 
-KOTs and receipts use compact section spacing without reducing their text size.
-**Print on this device** waits for the logo and fonts, measures the actual receipt
-width and requests a page length fitted to its contents. Short receipts do not
-request a fixed A4 or long roll page. Very long documents continue onto additional
-pages; they are not scaled down or clipped.
+KOTs and receipts use compact section spacing. **Print on this device** waits for
+the logo and fonts, then uses the driver's selected roll in **portrait** with no
+CSS top/bottom page margin. It does not request a smaller, content-sized page:
+Chrome may rotate or center such a page on the printer's longer sheet, creating
+landscape KOTs or a large leading blank. Long documents continue onto additional
+pages without scaling down or clipping.
 
-In the browser print dialog, choose your **80 mm** roll, **100% scale**, and turn
-**Headers and footers** off. The printer driver can still control the final sheet
-length; select its roll/receipt option if it keeps feeding blank paper. The
+In the browser print dialog, choose your **80 mm** roll, **Portrait**, **100%
+scale**, **Margins: None**, and turn **Headers and footers** off. The driver
+controls the final sheet length; use its roll-paper saving setting, if available,
+to reduce trailing blank paper. A driver or printer's mechanical feed margin
+cannot be removed by website CSS. The
 restaurant print service sends only the rendered document plus the cutter feed,
 so it does not use the browser's fixed page length. Existing queued jobs keep
 their original snapshot; open the current order for a fresh preview and layout.
+
+The layout/font fix alone needs the matching backend and frontend deployments.
+The multiple-kitchen feature additionally needs migration **017** and the updated
+Windows print agent as described below.
 
 ## 4. Install the print service on the Windows PC
 
@@ -103,6 +115,49 @@ Follow the [Windows installation guide](print-agent/README.md). In brief:
 
 The service prints directly to each LAN printer. The browser's A4 paper setting
 does not affect these jobs. No router port forwarding is needed.
+
+### Food, juice and fast-food kitchens
+
+1. Apply migration **017**, deploy backend/frontend, then stop and update the
+   Windows print agent. Preserve `.env` and the local journal folder during the
+   update. An older agent can only claim default KOT and bill jobs.
+2. Open **Settings → Kitchens & KOT routing**. Rename **Main kitchen** to
+   **Food kitchen** if appropriate. It retains the `kot` printer key, mapped to
+   `KOT_PRINTER_HOST=192.168.1.15`. Choose **Add kitchen** for Juice and Fast food,
+   with unique keys such as `juice` and `fast_food`.
+3. Add the extra printers to `print-agent/.env` on the restaurant PC:
+
+   ```dotenv
+   KITCHEN_PRINTERS={"juice":{"host":"192.168.1.20","port":9100},"fast_food":{"host":"192.168.1.21","port":9100}}
+   ```
+
+   Keep the JSON on one line. **Replace these two example IPs with the actual
+   printer IPs.** Keep the existing KOT/BILL host settings; bills still use
+   `192.168.1.135`. The keys must exactly match Tavomint. A kitchen's key is
+   permanent, while its display name can be changed. Up to 20 additional
+   kitchen printers can be mapped. Never store these LAN IPs or the agent key
+   in the frontend.
+
+4. Restart the Windows print agent and check **Configured printers** in the
+   connected service entry. Missing kitchen keys leave that kitchen's jobs
+   queued; there is no fallback to another kitchen's printer.
+5. In **Menu → Edit item → Kitchen**, assign biriyani to Food, juices to Juice,
+   and burgers to Fast food. Existing items remain assigned to Main/Food until
+   changed. Variants and extras follow the parent menu item's kitchen.
+6. Enable **Automatically print every new KOT** and save. A mixed order now
+   creates one ticket per kitchen, each containing only its assigned items.
+   The bill still contains all items. Test a mixed order on the restaurant PC
+   and check each physical printer before relying on the setup during service.
+
+The **Kitchen** page can be filtered by kitchen. Order KOT history and the print
+queue show the kitchen destination. Each kitchen progresses its own tickets;
+an order is ready only after all its active kitchen tickets are ready.
+
+Assignments are captured when a KOT is sent. Reassigning a dish later does not
+move historical tickets, reprints or removal notices to another printer.
+Removal notices go to the original kitchen; newly added dishes use their current
+menu kitchen. Move all menu items out of a kitchen before deactivating it.
+Keep its printer configured until its pending work is complete.
 
 ## 5. Print from inside or outside the restaurant
 
@@ -171,6 +226,7 @@ Backend unit tests: `npm test`. In `print-agent`, run `npm ci`,
 The original parent workspace also provides `npm run test:print-system` after
 installing the agent dependencies/browser. It creates a disposable local
 database, runs the API workflows, then exercises the real renderer/agent against
-two simulated TCP printers on loopback, including a lost cloud acknowledgement.
+three simulated kitchen TCP printers plus one bill printer on loopback, including
+a lost cloud acknowledgement and checks that other kitchens' dishes are excluded.
 It never connects to the restaurant printer IPs. Windows installation and actual
 paper output still require the two test prints in step 4.

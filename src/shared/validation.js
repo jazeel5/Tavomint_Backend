@@ -153,6 +153,7 @@ export const schemas = {
   menu: z
     .object({
       categoryId: id,
+      kitchenId: id.optional(),
       name,
       description: text.default(''),
       priceCents: cents,

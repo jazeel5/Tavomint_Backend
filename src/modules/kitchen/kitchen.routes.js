@@ -13,6 +13,10 @@ import {
 export const kitchenRouter = Router();
 kitchenRouter.get('/', async (req, res) => {
   const status = req.query.status || 'active';
+  const kitchenId =
+    req.query.kitchenId === undefined
+      ? undefined
+      : parse(id, req.query.kitchenId);
   assert(
     typeof status === 'string' &&
       ['active', 'all', 'open', 'preparing', 'ready', 'cancelled'].includes(
@@ -37,11 +41,11 @@ kitchenRouter.get('/', async (req, res) => {
         await db.query(
           'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
         );
-        return getKotPage(db, { status, page, pageSize });
+        return getKotPage(db, { status, kitchenId, page, pageSize });
       })
     );
   }
-  res.json(await getKots(pool, { status }));
+  res.json(await getKots(pool, { status, kitchenId }));
 });
 kitchenRouter.patch(
   '/:id/status',

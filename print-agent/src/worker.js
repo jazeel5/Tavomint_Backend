@@ -65,7 +65,10 @@ export class PrintWorker {
     // A pending acknowledgement always finishes before another claim. A cloud
     // failure cannot cause the previous physical output to be sent again.
     await this.recover();
-    const response = await this.cloud.claim(this.journal.instanceId);
+    const response = await this.cloud.claim(
+      this.journal.instanceId,
+      Object.keys(this.printers)
+    );
     if (!response.job) return false;
     const job = validateJob(response.job);
     const previous = await this.journal.get(job.id);
@@ -79,13 +82,24 @@ export class PrintWorker {
       );
     let entry = await this.journal.put({
       id: job.id,
+      printerKey: job.printerKey,
       leaseToken: job.leaseToken,
       phase: 'claimed',
       acknowledged: false,
       outputMayHaveOccurred: false,
     });
     let chunks;
+    let printer;
     try {
+      if (
+        !Object.hasOwn(this.printers, job.printerKey) ||
+        (job.kind === 'receipt' && job.printerKey !== 'receipt') ||
+        (job.kind === 'kot' && job.printerKey === 'receipt')
+      )
+        throw Object.assign(new Error('Printer route is not configured.'), {
+          code: 'PRINT_ROUTE_UNAVAILABLE',
+        });
+      printer = this.printers[job.printerKey];
       chunks = this.raster(await this.renderer.render(job), job.paperWidth);
       if (Date.parse(job.leaseExpiresAt) - this.now() < 20000)
         throw new Error('Print job lease expired before output started.');
@@ -101,7 +115,9 @@ export class PrintWorker {
         phase: 'finished',
         status: 'failed',
         error:
-          'No printer data was sent. Rendering or print authorisation failed; check the print service setup and try again.',
+          error.code === 'PRINT_ROUTE_UNAVAILABLE'
+            ? 'No printer data was sent. The requested printer key is missing or incompatible with this document. Check KITCHEN_PRINTERS and the kitchen assignment before reprinting.'
+            : 'No printer data was sent. Rendering or print authorisation failed; check the print service setup and try again.',
       });
       await this.report(entry);
       return true;
@@ -115,7 +131,7 @@ export class PrintWorker {
     let status = 'sent';
     let error;
     try {
-      await this.send(this.printers[job.kind], chunks);
+      await this.send(printer, chunks);
     } catch (cause) {
       status = cause.bytesAttempted === 0 ? 'failed' : 'uncertain';
       error =

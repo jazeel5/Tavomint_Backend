@@ -33,7 +33,7 @@ const stamp = (value) => {
 };
 const defaults = {
   paperWidth: 80,
-  fontSize: 16,
+  fontSize: 14,
   showLogo: true,
   showStaff: true,
   showCustomer: true,
@@ -83,7 +83,9 @@ export function samplePrintDocument(kind) {
     taxCents: 2400,
     totalCents: 50400,
   };
-  return kind === 'kot' ? common : { ...common, number: 45 };
+  return kind === 'kot'
+    ? { ...common, kitchenName: 'Main kitchen' }
+    : { ...common, number: 45 };
 }
 
 function safeLogo(value) {
@@ -108,19 +110,21 @@ export function renderPrintDocument({
   const kot = kind === 'kot';
   const profile = {
     ...defaults,
-    ...(kot ? { fontSize: 18, showCustomer: false, footer: '' } : {}),
+    ...(kot ? { showCustomer: false, footer: '' } : {}),
     ...config[kind],
   };
   // Keep style interpolation numeric even when invoked outside a validated API.
   const paperWidth = profile.paperWidth === 58 ? 58 : 80;
   const width = paperWidth === 80 ? 72 : 52.5;
   const margin = paperWidth === 80 ? 4 : 2.75;
-  const fontSize = [14, 16, 18].includes(profile.fontSize)
+  const fontSize = [12, 14, 16].includes(profile.fontSize)
     ? profile.fontSize
-    : kot
-      ? 18
-      : 16;
-  const itemSize = kot ? Math.max(20, fontSize + 4) : fontSize;
+    : profile.fontSize === 18
+      ? 16
+      : 14;
+  // Standard 14 px keeps the familiar 20 px kitchen item emphasis. Compact
+  // and Large each move it by 2 px, instead of sharing a fixed minimum size.
+  const itemSize = kot ? fontSize + 6 : fontSize;
   const issuer = (!kot && doc.invoiceIssuer) || settings;
   const esc = escapePrintHtml;
   const logo = profile.showLogo && safeLogo(config.logoDataUrl);
@@ -150,7 +154,7 @@ export function renderPrintDocument({
         : doc.paymentStatus === 'refunded'
           ? 'REFUNDED'
           : '';
-  const header = `<header>${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}<h2>${kot ? 'KOT' : 'Bill'} #${esc(doc.number)}</h2>${kot && doc.removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && doc.items?.some((item) => item.voidedAt) ? paragraph('UPDATED KOT · Removed items are crossed out', 'flag') : ''}${status ? paragraph(status, 'flag') : ''}</header>`;
+  const header = `<header>${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}<h2>${kot ? 'KOT' : 'Bill'} #${esc(doc.number)}</h2>${kot ? paragraph(doc.kitchenName, 'kitchen-name') : ''}${kot && doc.removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && doc.items?.some((item) => item.voidedAt) ? paragraph('UPDATED KOT · Removed items are crossed out', 'flag') : ''}${status ? paragraph(status, 'flag') : ''}</header>`;
   const metadata = `<section class="metadata">${paragraph(doc.tableName || human(doc.type), 'service-name')}${doc.tableName ? paragraph(human(doc.type), 'service-type') : ''}${kot ? paragraph(`Order #${doc.orderNumber}`) : ''}${paragraph(stamp(kot ? doc.changedAt || doc.createdAt : doc.invoiceIssuedAt || doc.createdAt))}${kot && doc.removalNotice ? paragraph(`Changed by: ${doc.changedByName || 'Staff'}`) : ''}${profile.showStaff ? paragraph(kot && doc.createdByName ? `Sent by: ${doc.createdByName}` : '') + paragraph(doc.assignedToName ? `Staff: ${doc.assignedToName}` : '') : ''}${profile.showCustomer && doc.customerName ? paragraph(`Guest: ${doc.customerName}`) + paragraph(doc.customerPhone) + (!kot ? paragraph(doc.customerEmail) + paragraph(doc.customerAddress) : '') : ''}</section>`;
   const totals = kot
     ? ''
@@ -166,12 +170,13 @@ export function renderPrintDocument({
 html,body{margin:0;padding:0;background:#fff;color:#000}
 body{font-family:Arial,Helvetica,sans-serif;font-size:${fontSize}px;font-weight:600;line-height:1.25;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 #print-document{width:${width}mm;max-width:100%;margin:0 auto;padding:0 0 1mm;overflow-wrap:anywhere}
-header{text-align:center;padding:0.8mm 0 1.25mm;border-bottom:2px solid #000}
+header{text-align:center;padding:0 0 1.25mm;border-bottom:2px solid #000}
 h1{font-size:${fontSize + 8}px;line-height:1.15;margin:0 0 0.75mm;font-weight:800}
 h2{font-size:${fontSize + 5}px;line-height:1.2;margin:1.1mm 0 0;font-weight:800}
 p{margin:0.65mm 0;white-space:pre-wrap}
 .restaurant-logo{display:block;max-width:44mm;max-height:22mm;width:auto;height:auto;object-fit:contain;margin:0 auto 1mm}
 .metadata{padding:1mm 0 1.2mm;border-bottom:2px solid #000}
+.kitchen-name{font-weight:800}
 .service-name{font-size:${fontSize + 4}px;font-weight:800}
 .service-type{text-transform:capitalize}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2mm;margin:0.65mm 0}
@@ -193,9 +198,9 @@ p{margin:0.65mm 0;white-space:pre-wrap}
 .cancelled .item-name,.cancelled .qty{text-decoration:line-through;text-decoration-thickness:2px}
 .removal-label{font-weight:800;font-size:14px}
 .removal-reason{font-weight:700;font-size:14px}
-.legacy{font-size:${Math.max(14, fontSize - 2)}px}
+.legacy{font-size:${Math.max(12, fontSize - 2)}px}
 footer{text-align:center;white-space:pre-wrap;padding-top:1.5mm;font-size:${fontSize}px;font-weight:600}
 strong{font-weight:800}
-@media print{@page{size:auto;margin:2mm ${margin}mm}html,body{width:auto}#print-document{margin:0;width:${width}mm;max-width:100%}}
+@media print{@page{size:portrait;margin:0 ${margin}mm}html,body{display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible}#print-document{margin:0;width:${width}mm;max-width:100%;height:auto;max-height:none;overflow:visible}}
 </style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}<section class="items">${items}</section>${totals}${footer}</main></body></html>`;
 }

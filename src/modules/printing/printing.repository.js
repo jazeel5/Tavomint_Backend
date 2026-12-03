@@ -5,7 +5,7 @@ import { audit } from '../../shared/audit.js';
 import { getSettings } from '../catalog/catalog.repository.js';
 import { getOrders } from '../orders/orders.repository.js';
 import { getKots } from '../kitchen/kitchen.repository.js';
-import { printConfigSchema } from './print-config.js';
+import { parseStoredPrintConfig } from './print-config.js';
 import { renderPrintDocument } from './print-document.js';
 
 export const hashToken = (value) =>
@@ -32,7 +32,7 @@ export function assertPrintPermission(user, kind) {
     'Your role cannot print customer bills.'
   );
 }
-export const jobColumns = `j.id,j.kind,j.purpose,j.source_id AS "sourceId",j.source_label AS "sourceLabel",j.status,j.created_at AS "createdAt",j.updated_at AS "updatedAt",j.attempts,j.last_error AS "lastError",a.name AS "agentName",j.reprint_reason AS "reprintReason",j.retry_of AS "retryOf",j.expires_at AS "expiresAt"`;
+export const jobColumns = `j.id,j.kind,j.printer_key AS "printerKey",j.kitchen_name AS "kitchenName",j.purpose,j.source_id AS "sourceId",j.source_label AS "sourceLabel",j.status,j.created_at AS "createdAt",j.updated_at AS "updatedAt",j.attempts,j.last_error AS "lastError",a.name AS "agentName",j.reprint_reason AS "reprintReason",j.retry_of AS "retryOf",j.expires_at AS "expiresAt"`;
 export async function getJob(db, id) {
   return (
     await db.query(
@@ -43,14 +43,16 @@ export async function getJob(db, id) {
 }
 export async function getPrintSettings(db = pool) {
   const { rows } = await db.query(
-    'SELECT config FROM print_settings WHERE id=true'
+    'SELECT config,updated_by FROM print_settings WHERE id=true'
   );
   assert(
     rows[0],
     503,
     'Printing setup is missing. Run the latest database migrations.'
   );
-  return printConfigSchema.parse(rows[0].config);
+  return parseStoredPrintConfig(rows[0].config, {
+    neverConfigured: rows[0].updated_by === null,
+  });
 }
 export async function printStatus(db = pool) {
   const result = (
@@ -89,7 +91,7 @@ export async function previewDocument(db, { kind, sourceId, config }) {
   });
 }
 function sourceLabel(kind, document) {
-  return `${kind === 'kot' ? 'KOT' : 'Bill'} #${document.number}`;
+  return `${kind === 'kot' ? 'KOT' : 'Bill'} #${document.number}${kind === 'kot' ? ` · ${document.kitchenName}` : ''}`;
 }
 export function markPrintCopy(html) {
   const marker = '<p class="flag">REPRINT</p>';
@@ -251,7 +253,7 @@ export async function enqueuePrint(
     'The print document is too large. Reduce the logo size or number of items.'
   );
   const result = await db.query(
-    `INSERT INTO print_jobs(kind,source_id,source_label,request_key,request_fingerprint,html,paper_width,created_by,reprint_reason,retry_of,purpose,source_revision,cancelled_bill_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    `INSERT INTO print_jobs(kind,source_id,source_label,request_key,request_fingerprint,html,paper_width,created_by,reprint_reason,retry_of,purpose,source_revision,cancelled_bill_ids,printer_key,kitchen_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
     [
       kind,
       sourceId,
@@ -272,6 +274,9 @@ export async function enqueuePrint(
       purpose,
       revision,
       cancelledBills,
+      snapshot?.printer_key ||
+        (kind === 'kot' ? document.printerKey : 'receipt'),
+      kind === 'kot' ? snapshot?.kitchen_name || document.kitchenName : null,
     ]
   );
   const job = await getJob(db, result.rows[0].id);
@@ -411,12 +416,19 @@ const claimDocument = (row) =>
         id: row.id,
         leaseToken: row.lease_token,
         kind: row.kind,
+        printerKey: row.printer_key,
+        kitchenName: row.kitchen_name,
         html: row.html,
         paperWidth: row.paper_width,
         leaseExpiresAt: row.lease_expires_at,
       }
     : null;
-export async function claimPrintJob(db, agentId, instanceId) {
+export async function claimPrintJob(
+  db,
+  agentId,
+  instanceId,
+  printerKeys = ['kot', 'receipt']
+) {
   await lockPrintQueue(db);
   const agent = await lockAgent(db, agentId);
   assert(
@@ -428,10 +440,17 @@ export async function claimPrintJob(db, agentId, instanceId) {
     'This print agent is already running on another instance. Stop the other instance or wait two minutes.'
   );
   await db.query(
-    "UPDATE print_agents SET instance_id=$2,instance_expires_at=now()+interval '120 seconds',last_seen_at=now() WHERE id=$1",
-    [agentId, instanceId]
+    "UPDATE print_agents SET instance_id=$2,instance_expires_at=now()+interval '120 seconds',last_seen_at=now(),printer_keys=$3 WHERE id=$1",
+    [agentId, instanceId, printerKeys]
   );
   await recoverPrintJobs(db);
+  // A changed local configuration may remove a destination after claiming it.
+  // Only release work whose printing has never started. A printing/uncertain
+  // job is never handed to another printer automatically.
+  await db.query(
+    `UPDATE print_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,agent_id=NULL,lease_token=NULL,lease_expires_at=NULL,last_error='The agent no longer supports this printer destination.',finished_at=CASE WHEN attempts>=3 THEN now() ELSE NULL END,updated_at=now() WHERE agent_id=$1 AND status='claimed' AND NOT(printer_key=ANY($2::text[]))`,
+    [agentId, printerKeys]
+  );
   const outstanding = (
     await db.query(
       "SELECT * FROM print_jobs WHERE agent_id=$1 AND status IN ('claimed','printing') ORDER BY created_at LIMIT 1 FOR UPDATE",
@@ -443,8 +462,8 @@ export async function claimPrintJob(db, agentId, instanceId) {
       job: outstanding.status === 'claimed' ? claimDocument(outstanding) : null,
     };
   const result = await db.query(
-    `WITH next_job AS (SELECT id FROM print_jobs WHERE status='queued' AND expires_at>now() ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE print_jobs j SET status='claimed',agent_id=$1,lease_token=$2,lease_expires_at=now()+interval '120 seconds',attempts=attempts+1,updated_at=now(),last_error=NULL FROM next_job WHERE j.id=next_job.id RETURNING j.*`,
-    [agentId, randomUUID()]
+    `WITH next_job AS (SELECT id FROM print_jobs WHERE status='queued' AND printer_key=ANY($3::text[]) AND expires_at>now() ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE print_jobs j SET status='claimed',agent_id=$1,lease_token=$2,lease_expires_at=now()+interval '120 seconds',attempts=attempts+1,updated_at=now(),last_error=NULL FROM next_job WHERE j.id=next_job.id RETURNING j.*`,
+    [agentId, randomUUID(), printerKeys]
   );
   return { job: claimDocument(result.rows[0]) };
 }

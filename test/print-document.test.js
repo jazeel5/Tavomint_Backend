@@ -24,7 +24,7 @@ test('thermal documents use readable black type and the Epson printable area', (
   const kot = render('kot');
   assert.match(kot, /id="print-document"/);
   assert.match(kot, /width:72mm/);
-  assert.match(kot, /font-size:18px/);
+  assert.match(kot, /body\{[^}]*font-size:14px/);
   assert.match(kot, /class="qty">2×/);
   assert.match(kot, /text-align:center/);
   assert.match(kot, /color:#000/);
@@ -55,7 +55,21 @@ test('restaurant, items, notes and footer cannot inject markup or resource loads
   assert.doesNotMatch(html, /<script|<img/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /default-src 'none'/);
-  assert.match(html, /font-size:18px/);
+  assert.match(html, /body\{[^}]*font-size:14px/);
+});
+
+test('font choices scale receipt text and KOT item emphasis with a 14 px default', () => {
+  for (const kind of ['kot', 'receipt']) {
+    assert.match(render(kind), /body\{[^}]*font-size:14px/);
+    for (const fontSize of [12, 14, 16]) {
+      const html = render(kind, { config: { [kind]: { fontSize } } });
+      assert.match(html, new RegExp(`body\\{[^}]*font-size:${fontSize}px`));
+      const itemSize = kind === 'kot' ? fontSize + 6 : fontSize;
+      assert.match(html, new RegExp(`\\.item-name\\{font-size:${itemSize}px`));
+    }
+    const legacy = render(kind, { config: { [kind]: { fontSize: 18 } } });
+    assert.match(legacy, /body\{[^}]*font-size:16px/);
+  }
 });
 
 test('KOT and bill customizations are independent and logo is optional', () => {

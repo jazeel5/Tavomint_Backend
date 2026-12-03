@@ -343,6 +343,7 @@ export async function createOrder(db, v, user, { draftId } = {}) {
     assignedToName: assigned?.name || null,
     kotId: ticket.id,
     kotNumber: ticket.number,
+    tickets: ticket.tickets,
     itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
     ...(draftId ? { draftId } : {}),
     ...(coupon ? { couponCode: coupon.code, discountCents } : {}),

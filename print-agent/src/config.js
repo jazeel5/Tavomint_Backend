@@ -1,6 +1,8 @@
 import { isIP } from 'node:net';
 import path from 'node:path';
 
+const printerKeyPattern = /^[a-z][a-z0-9_-]{0,39}$/;
+
 export function privateIPv4(value) {
   if (isIP(value) !== 4) return false;
   const [a, b] = value.split('.').map(Number);
@@ -58,6 +60,47 @@ export function readConfig(env = process.env) {
       port: port(env[`${prefix}_PRINTER_PORT`], `${prefix}_PRINTER_PORT`),
     };
   }
+  if (env.KITCHEN_PRINTERS?.trim()) {
+    let kitchens;
+    try {
+      kitchens = JSON.parse(env.KITCHEN_PRINTERS);
+    } catch {
+      throw new Error(
+        'KITCHEN_PRINTERS must be a JSON object mapping each kitchen printer key to {"host":"192.168.x.x","port":9100}.'
+      );
+    }
+    if (
+      !kitchens ||
+      typeof kitchens !== 'object' ||
+      Array.isArray(kitchens) ||
+      Object.keys(kitchens).length > 20
+    )
+      throw new Error(
+        'KITCHEN_PRINTERS must be an object with at most 20 kitchens.'
+      );
+    for (const [key, target] of Object.entries(kitchens)) {
+      if (!printerKeyPattern.test(key) || ['kot', 'receipt'].includes(key))
+        throw new Error(
+          'Kitchen printer keys must start with a lowercase letter, use only lowercase letters, numbers, underscores or hyphens, and be at most 40 characters. The keys kot and receipt are reserved.'
+        );
+      if (
+        !target ||
+        typeof target !== 'object' ||
+        Array.isArray(target) ||
+        Object.keys(target).some((name) => !['host', 'port'].includes(name)) ||
+        typeof target.host !== 'string' ||
+        !privateIPv4(target.host.trim()) ||
+        (target.port !== undefined &&
+          (!Number.isInteger(target.port) ||
+            target.port < 1 ||
+            target.port > 65535))
+      )
+        throw new Error(
+          'Each KITCHEN_PRINTERS entry must contain a private LAN IPv4 host and an optional numeric port from 1 to 65535.'
+        );
+      printers[key] = { host: target.host.trim(), port: target.port ?? 9100 };
+    }
+  }
   const stateDir = path.resolve(
     env.PRINT_AGENT_STATE_DIR ||
       (env.LOCALAPPDATA
@@ -74,10 +117,15 @@ export function readConfig(env = process.env) {
 }
 
 export function validateJob(job) {
+  // Missing keys belong to older cloud deployments. An explicit unknown or
+  // malformed key must never silently fall back to the general KOT printer.
+  const printerKey = job?.printerKey === undefined ? job?.kind : job.printerKey;
   if (
     !job ||
     !/^[A-Za-z0-9_-]{1,100}$/.test(String(job.id)) ||
     !['kot', 'receipt'].includes(job.kind) ||
+    typeof printerKey !== 'string' ||
+    !printerKeyPattern.test(printerKey) ||
     ![80, 58].includes(job.paperWidth) ||
     typeof job.leaseToken !== 'string' ||
     job.leaseToken.length < 20 ||
@@ -90,5 +138,5 @@ export function validateJob(job) {
       'The cloud returned an invalid print job. No printer data was sent.'
     );
   }
-  return { ...job, id: String(job.id) };
+  return { ...job, id: String(job.id), printerKey };
 }

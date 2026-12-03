@@ -66,8 +66,8 @@ export async function verifyPrinting({
     );
   await test('Print settings validate uploads, restrict administration and preview readable documents', async () => {
     settings = await admin.call('GET', '/printing/settings');
-    assert.equal(settings.kot.fontSize, 18);
-    assert.equal(settings.receipt.fontSize, 16);
+    assert.equal(settings.kot.fontSize, 14);
+    assert.equal(settings.receipt.fontSize, 14);
     await kitchen.call('GET', '/printing/settings');
     await kitchen.call('PUT', '/printing/settings', settings, 403);
     await admin.call(
@@ -92,9 +92,62 @@ export async function verifyPrinting({
       config: settings,
     });
     assert.match(preview.html, /SAMPLE/);
-    assert.match(preview.html, /font-size:18px/);
+    assert.match(preview.html, /body\{[^}]*font-size:14px/);
     await kitchen.call('POST', '/printing/preview', { kind: 'kot' }, 403);
     await machine(null, '/claim', { instanceId: instanceA }, 401);
+  });
+  await test('Print sizes accept 12/14/16, preserve saved choices and safely read legacy 18 px settings', async () => {
+    for (const fontSize of [12, 14, 16]) {
+      const selected = {
+        ...settings,
+        kot: { ...settings.kot, fontSize },
+        receipt: { ...settings.receipt, fontSize },
+      };
+      assert.deepEqual(
+        await admin.call('PUT', '/printing/settings', selected),
+        selected
+      );
+      assert.deepEqual(await admin.call('GET', '/printing/settings'), selected);
+      for (const kind of ['kot', 'receipt']) {
+        const preview = await admin.call('POST', '/printing/preview', { kind });
+        assert.match(
+          preview.html,
+          new RegExp(`body\\{[^}]*font-size:${fontSize}px`)
+        );
+        const unsupported = {
+          ...selected,
+          [kind]: { ...selected[kind], fontSize: 18 },
+        };
+        await admin.call('PUT', '/printing/settings', unsupported, 400);
+        await admin.call(
+          'POST',
+          '/printing/preview',
+          { kind, config: unsupported },
+          400
+        );
+      }
+    }
+    const legacy = {
+      ...settings,
+      kot: { ...settings.kot, fontSize: 18 },
+      receipt: { ...settings.receipt, fontSize: 14 },
+    };
+    await appPool.query('UPDATE print_settings SET config=$1 WHERE id=true', [
+      JSON.stringify(legacy),
+    ]);
+    const normalized = await admin.call('GET', '/printing/settings');
+    assert.equal(normalized.kot.fontSize, 16);
+    assert.equal(normalized.receipt.fontSize, 14);
+    const preview = await admin.call('POST', '/printing/preview', {
+      kind: 'kot',
+    });
+    assert.match(preview.html, /body\{[^}]*font-size:16px/);
+    assert.deepEqual(
+      (await appPool.query('SELECT config FROM print_settings WHERE id=true'))
+        .rows[0].config,
+      legacy
+    );
+    await admin.call('PUT', '/printing/settings', settings);
   });
   await test('Agent pairing reveals one random token, stores only its hash and uses bearer-only authentication', async () => {
     agentA = await admin.call(

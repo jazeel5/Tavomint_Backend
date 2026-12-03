@@ -48,7 +48,7 @@ export function validLogo(value) {
 const profile = z
   .object({
     paperWidth: z.union([z.literal(80), z.literal(58)]),
-    fontSize: z.union([z.literal(14), z.literal(16), z.literal(18)]),
+    fontSize: z.union([z.literal(12), z.literal(14), z.literal(16)]),
     showLogo: z.boolean(),
     showStaff: z.boolean(),
     showCustomer: z.boolean(),
@@ -77,7 +77,7 @@ export const defaultPrintConfig = printConfigSchema.parse({
   autoPrintKot: false,
   kot: {
     paperWidth: 80,
-    fontSize: 18,
+    fontSize: 14,
     showLogo: true,
     showStaff: true,
     showCustomer: false,
@@ -86,7 +86,7 @@ export const defaultPrintConfig = printConfigSchema.parse({
   },
   receipt: {
     paperWidth: 80,
-    fontSize: 16,
+    fontSize: 14,
     showLogo: true,
     showStaff: true,
     showCustomer: true,
@@ -96,3 +96,32 @@ export const defaultPrintConfig = printConfigSchema.parse({
     footer: 'Thank you for dining with us.',
   },
 });
+
+// Older installations saved an 18 px profile. Adapt it only when reading
+// settings; new writes and previews must use one of the supported sizes.
+// Queued jobs retain their immutable HTML and are never rewritten here.
+export function parseStoredPrintConfig(
+  value,
+  { neverConfigured = false } = {}
+) {
+  // Migration 014 seeded 18/16 px. A fresh installation (or an untouched
+  // installation upgraded from it) should now start with Standard 14 px.
+  // Preserve administrators' explicitly saved 14/16 px choices.
+  const originalDefaults =
+    neverConfigured &&
+    value?.kot?.fontSize === 18 &&
+    value?.receipt?.fontSize === 16;
+  const normalizeProfile = (profile) => ({
+    ...profile,
+    fontSize: originalDefaults
+      ? 14
+      : profile?.fontSize === 18
+        ? 16
+        : profile?.fontSize,
+  });
+  return printConfigSchema.parse({
+    ...value,
+    kot: normalizeProfile(value?.kot),
+    receipt: normalizeProfile(value?.receipt),
+  });
+}

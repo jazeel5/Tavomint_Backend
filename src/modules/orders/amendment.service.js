@@ -298,6 +298,7 @@ export async function amendOrderItems(db, orderId, input, user) {
       JSON.stringify({
         removedItemIds: [...selected],
         kotId: ticket?.id || null,
+        tickets: ticket?.tickets || [],
       }),
     ]
   );
@@ -318,6 +319,7 @@ export async function amendOrderItems(db, orderId, input, user) {
     })),
     kotId: ticket?.id || null,
     kotNumber: ticket?.number || null,
+    tickets: ticket?.tickets || [],
     before: {
       subtotalCents: order.subtotal_cents,
       discountCents: order.discount_cents,

@@ -42,8 +42,13 @@ export class CloudClient {
     }
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
   }
-  claim(instanceId) {
-    return this.post('/claim', { instanceId });
+  claim(
+    instanceId,
+    printerKeys = Object.keys(
+      this.config.printers ?? { kot: null, receipt: null }
+    )
+  ) {
+    return this.post('/claim', { instanceId, printerKeys });
   }
   start(job) {
     return this.post(`/jobs/${encodeURIComponent(job.id)}/start`, {

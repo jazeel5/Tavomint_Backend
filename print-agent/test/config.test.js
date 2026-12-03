@@ -50,6 +50,73 @@ test('cloud URL rejects credential leaks, non-HTTPS and query strings', () => {
     })
   );
 });
+test('kitchen printers extend the legacy pair with validated local destinations', () => {
+  const config = readConfig({
+    ...valid,
+    KITCHEN_PRINTERS: JSON.stringify({
+      juice: { host: '192.168.1.60' },
+      food: { host: ' 192.168.1.61 ', port: 9101 },
+      fast_food: { host: '10.0.0.21', port: 9100 },
+    }),
+  });
+  assert.deepEqual(config.printers, {
+    kot: { host: '192.168.1.50', port: 9100 },
+    receipt: { host: '192.168.1.51', port: 9100 },
+    juice: { host: '192.168.1.60', port: 9100 },
+    food: { host: '192.168.1.61', port: 9101 },
+    fast_food: { host: '10.0.0.21', port: 9100 },
+  });
+  for (const KITCHEN_PRINTERS of ['', ' ', '{}'])
+    assert.deepEqual(
+      readConfig({ ...valid, KITCHEN_PRINTERS }).printers,
+      readConfig(valid).printers
+    );
+});
+test('kitchen configuration rejects invalid maps, overrides and unsafe addresses', () => {
+  const json = JSON.stringify;
+  for (const KITCHEN_PRINTERS of [
+    'not json',
+    'null',
+    '[]',
+    'true',
+    json({ kot: { host: '192.168.1.60' } }),
+    json({ receipt: { host: '192.168.1.60' } }),
+    json({ 'Kitchen 1': { host: '192.168.1.60' } }),
+    json({ ['a'.repeat(41)]: { host: '192.168.1.60' } }),
+    '{"__proto__":{"host":"192.168.1.60"}}',
+    json({ juice: null }),
+    json({ juice: [] }),
+    json({ juice: { host: '8.8.8.8' } }),
+    json({ juice: { host: '127.0.0.1' } }),
+    json({ juice: { host: 'printer.example.com' } }),
+    json({ juice: { host: '192.168.1.60', token: 'hidden' } }),
+    ...[0, -1, 65536, 3.5, '9100', null, true].map((port) =>
+      json({ juice: { host: '192.168.1.60', port } })
+    ),
+    json(
+      Object.fromEntries(
+        Array.from({ length: 21 }, (_, i) => [
+          `kitchen${i}`,
+          { host: '192.168.1.60' },
+        ])
+      )
+    ),
+  ])
+    assert.throws(() => readConfig({ ...valid, KITCHEN_PRINTERS }));
+  assert.doesNotThrow(() =>
+    readConfig({
+      ...valid,
+      KITCHEN_PRINTERS: json(
+        Object.fromEntries(
+          Array.from({ length: 20 }, (_, i) => [
+            `kitchen${i}`,
+            { host: '192.168.1.60' },
+          ])
+        )
+      ),
+    })
+  );
+});
 test('untrusted cloud payloads are bounded and paths cannot escape journal', () => {
   const job = {
     id: 'abc-123',
@@ -60,12 +127,23 @@ test('untrusted cloud payloads are bounded and paths cannot escape journal', () 
     leaseExpiresAt: new Date().toISOString(),
   };
   assert.equal(validateJob(job).id, 'abc-123');
+  assert.equal(validateJob(job).printerKey, 'kot');
+  assert.equal(validateJob({ ...job, kind: 'receipt' }).printerKey, 'receipt');
+  assert.equal(
+    validateJob({ ...job, printerKey: 'juice' }).printerKey,
+    'juice'
+  );
   for (const patch of [
     { id: '../escape' },
     { html: 'x'.repeat(2 * 1024 * 1024 + 1) },
     { kind: 'exec' },
     { paperWidth: 100 },
     { leaseExpiresAt: 'invalid' },
+    { printerKey: null },
+    { printerKey: '' },
+    { printerKey: '192.168.1.60' },
+    { printerKey: '__proto__' },
+    { printerKey: 'Kitchen' },
   ])
     assert.throws(() => validateJob({ ...job, ...patch }));
 });

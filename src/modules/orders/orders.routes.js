@@ -394,6 +394,7 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
     await recordOrderAction(db, req.user, orderId, 'order.items_added', {
       kotId: ticket.id,
       kotNumber: ticket.number,
+      tickets: ticket.tickets,
       items: items.map((i) => ({ name: i.name, quantity: i.quantity })),
       totalCents: totals.totalCents,
     });

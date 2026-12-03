@@ -84,6 +84,77 @@ test('journals before printer output and acknowledges sent once', async () => {
   ]);
   assert.equal(f.journal.pending.size, 0);
 });
+test('every kitchen is routed to its exact locally configured destination', async () => {
+  const printers = {
+    kot: { host: '192.168.1.15', port: 9100 },
+    receipt: { host: '192.168.1.135', port: 9100 },
+    juice: { host: '192.168.1.20', port: 9100 },
+    food: { host: '192.168.1.21', port: 9100 },
+    fast_food: { host: '192.168.1.22', port: 9100 },
+  };
+  for (const printerKey of Object.keys(printers)) {
+    const f = fixture();
+    f.worker.printers = printers;
+    f.job.printerKey = printerKey;
+    f.job.kind = printerKey === 'receipt' ? 'receipt' : 'kot';
+    // A cloud payload cannot redirect a job to a different network host.
+    f.job.host = '192.168.1.99';
+    f.job.printer = { host: '192.168.1.98', port: 9101 };
+    let destination;
+    f.worker.send = async (target) => {
+      destination = target;
+    };
+    f.cloud.claim = async (instanceId, printerKeys) => {
+      assert.equal(instanceId, 'instance');
+      assert.deepEqual(printerKeys, Object.keys(printers));
+      return { job: f.job };
+    };
+    await f.worker.tick();
+    assert.deepEqual(destination, printers[printerKey]);
+    assert.equal(f.journal.saved.get(f.job.id).printerKey, printerKey);
+    assert.equal(f.journal.saved.get(f.job.id).status, 'sent');
+  }
+});
+test('legacy jobs with no printer key keep their original KOT and bill routes', async () => {
+  for (const kind of ['kot', 'receipt']) {
+    const f = fixture();
+    f.job.kind = kind;
+    let destination;
+    f.worker.send = async (target) => {
+      destination = target;
+    };
+    await f.worker.tick();
+    assert.deepEqual(destination, f.worker.printers[kind]);
+  }
+});
+test('unknown or incompatible printer keys fail without rendering, authorisation or output', async () => {
+  for (const [kind, printerKey] of [
+    ['kot', 'unconfigured'],
+    ['kot', 'constructor'],
+    ['kot', 'receipt'],
+    ['receipt', 'kot'],
+    ['receipt', 'juice'],
+  ]) {
+    const f = fixture();
+    f.job.kind = kind;
+    f.job.printerKey = printerKey;
+    f.worker.printers.juice = { host: '192.168.1.3', port: 9100 };
+    let renders = 0;
+    f.worker.renderer.render = async () => {
+      renders++;
+      return Buffer.alloc(1);
+    };
+    await f.worker.tick();
+    assert.equal(f.output(), 0);
+    assert.equal(renders, 0);
+    assert.deepEqual(f.calls, ['failed']);
+    const entry = f.journal.saved.get(f.job.id);
+    assert.equal(entry.status, 'failed');
+    assert.equal(entry.outputMayHaveOccurred, false);
+    assert.match(entry.error, /printer key is missing or incompatible/);
+    assert.equal(f.journal.pending.size, 0);
+  }
+});
 test('cloud acknowledgement failure persists sent and retries result without resending', async () => {
   const f = fixture();
   let count = 0;
