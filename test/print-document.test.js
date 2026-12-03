@@ -25,7 +25,14 @@ test('thermal documents use readable black type and the Epson printable area', (
   assert.match(kot, /id="print-document"/);
   assert.match(kot, /width:72mm/);
   assert.match(kot, /body\{[^}]*font-size:14px/);
-  assert.match(kot, /class="qty">2×/);
+  assert.match(
+    kot,
+    /class="item-name">Chicken biryani<\/strong>[^]*?class="qty">2<\/strong>/
+  );
+  assert.match(
+    kot,
+    /<span>Item<\/span><span class="quantity-heading">Qty\.<\/span>/
+  );
   assert.match(kot, /text-align:center/);
   assert.match(kot, /color:#000/);
   assert.doesNotMatch(kot, /Bill #45/); // Avoid redundant per-line order numbers.
@@ -56,6 +63,63 @@ test('restaurant, items, notes and footer cannot inject markup or resource loads
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /default-src 'none'/);
   assert.match(html, /body\{[^}]*font-size:14px/);
+});
+
+test('KOT customer name, phone and multiline address print above item-first quantity rows', () => {
+  const document = {
+    ...samplePrintDocument('kot'),
+    customerName: 'Sample <Guest>',
+    customerPhone: '90000 00000',
+    customerAddress: 'Building A & B\nMarket Road, Mangaluru',
+    items: [{ name: 'Mutton Mandi (Full)', quantity: 12 }],
+  };
+  const html = render('kot', {
+    document,
+    config: { kot: { showCustomer: true } },
+  });
+  assert.match(html, /Name: Sample &lt;Guest&gt;/);
+  assert.match(html, /Phone: 90000 00000/);
+  assert.match(html, /Address: Building A &amp; B\nMarket Road, Mangaluru/);
+  assert.ok(
+    html.indexOf('class="customer-details"') < html.indexOf('class="items"')
+  );
+  assert.match(
+    html,
+    /class="item-name">Mutton Mandi \(Full\)<\/strong><\/div><strong class="qty">12<\/strong>/
+  );
+  assert.doesNotMatch(html, /12×|undefined|null/);
+  const hidden = render('kot', {
+    document,
+    config: { kot: { showCustomer: false } },
+  });
+  assert.doesNotMatch(
+    hidden,
+    /class="customer-details"|Sample &lt;Guest&gt;|90000 00000|Market Road/
+  );
+  const walkIn = render('kot', {
+    document: {
+      ...document,
+      customerName: null,
+      customerPhone: '',
+      customerAddress: '',
+    },
+    config: { kot: { showCustomer: true } },
+  });
+  assert.doesNotMatch(
+    walkIn,
+    /class="customer-details"|<p>Name:|<p>Phone:|<p>Address:/
+  );
+  const addressOnly = render('kot', {
+    document: {
+      ...document,
+      customerName: null,
+      customerPhone: '',
+      customerAddress: 'Delivery entrance',
+    },
+    config: { kot: { showCustomer: true } },
+  });
+  assert.match(addressOnly, /Address: Delivery entrance/);
+  assert.doesNotMatch(addressOnly, /<p>Name:|<p>Phone:/);
 });
 
 test('font choices scale receipt text and KOT item emphasis with a 14 px default', () => {
@@ -233,7 +297,7 @@ test('replacement KOT shows removed and new dishes together without cancelling t
     );
     assert.match(
       html,
-      /class="kot-item"><strong class="qty">1×[^]*NEW — PREPARE[^]*Chicken tikka fry/
+      /class="kot-item">[^]*?NEW — PREPARE[^]*?class="item-name">Chicken tikka fry<\/strong>[^]*?class="qty">1<\/strong>/
     );
     assert.match(html, /class="addition-label">PREPARE<\/p>/);
     assert.match(html, /Note: Less spicy/);

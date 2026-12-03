@@ -55,6 +55,7 @@ export function samplePrintDocument(kind) {
     assignedToName: 'Service team',
     customerName: 'Sample guest',
     customerPhone: '90000 00000',
+    customerAddress: '12 Market Road, Mangaluru',
     notes: 'Serve starters first.',
     status: 'open',
     paymentStatus: 'unpaid',
@@ -178,7 +179,7 @@ export function renderPrintDocument({
         const originalTicket = item.originalKotNumber
           ? paragraph(`Previous KOT #${item.originalKotNumber}`, 'allocation')
           : '';
-        return `<div class="kot-item${cancelled ? ' cancelled' : ''}"><strong class="qty">${esc(item.quantity)}×</strong><div class="item-description">${actionLabel}<strong class="item-name">${!removed && cancelled ? 'CANCELLED: ' : ''}${esc(item.name)}</strong>${removed ? paragraph(item.voidReason ? `Reason: ${item.voidReason}` : '', 'removal-reason') : note(item.notes)}${originalTicket}${item.billNumber && Number(item.billNumber) !== Number(doc.orderNumber) ? paragraph(`Bill #${item.billNumber}`, 'allocation') : ''}</div></div>`;
+        return `<div class="kot-item${cancelled ? ' cancelled' : ''}">${actionLabel ? `<div class="item-action">${actionLabel}</div>` : ''}<div class="item-description"><strong class="item-name">${!removed && cancelled ? 'CANCELLED: ' : ''}${esc(item.name)}</strong>${removed ? paragraph(item.voidReason ? `Reason: ${item.voidReason}` : '', 'removal-reason') : note(item.notes)}${originalTicket}${item.billNumber && Number(item.billNumber) !== Number(doc.orderNumber) ? paragraph(`Bill #${item.billNumber}`, 'allocation') : ''}</div><strong class="qty">${esc(item.quantity)}</strong></div>`;
       }
       return `<div class="bill-item"><strong class="item-name">${esc(item.name)}</strong><div class="pair"><span>${esc(item.quantity)} × ${esc(money(item.unitPriceCents))}</span><strong>${esc(money(item.totalCents))}</strong></div>${note(item.notes)}</div>`;
     })
@@ -192,7 +193,23 @@ export function renderPrintDocument({
           ? 'REFUNDED'
           : '';
   const header = `<header>${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}<h2>${kot ? 'KOT' : 'Bill'} #${esc(doc.number)}</h2>${kot ? paragraph(doc.kitchenName, 'kitchen-name') : ''}${kot && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT · Removed items are crossed out', 'flag') : ''}${status ? paragraph(status, 'flag') : ''}</header>`;
-  const metadata = `<section class="metadata">${paragraph(doc.tableName || human(doc.type), 'service-name')}${doc.tableName ? paragraph(human(doc.type), 'service-type') : ''}${kot ? paragraph(`Order #${doc.orderNumber}`) : ''}${paragraph(stamp(kot ? doc.changedAt || doc.createdAt : doc.invoiceIssuedAt || doc.createdAt))}${kot && (removalNotice || doc.changeNotice) && profile.showStaff ? paragraph(`Changed by: ${doc.changedByName || 'Staff'}`) : ''}${profile.showStaff ? paragraph(kot && doc.createdByName ? `Sent by: ${doc.createdByName}` : '') + paragraph(doc.assignedToName ? `Staff: ${doc.assignedToName}` : '') : ''}${profile.showCustomer && doc.customerName ? paragraph(`Guest: ${doc.customerName}`) + paragraph(doc.customerPhone) + (!kot ? paragraph(doc.customerEmail) + paragraph(doc.customerAddress) : '') : ''}</section>`;
+  const metadata = `<section class="metadata">${paragraph(doc.tableName || human(doc.type), 'service-name')}${doc.tableName ? paragraph(human(doc.type), 'service-type') : ''}${kot ? paragraph(`Order #${doc.orderNumber}`) : ''}${paragraph(stamp(kot ? doc.changedAt || doc.createdAt : doc.invoiceIssuedAt || doc.createdAt))}${kot && (removalNotice || doc.changeNotice) && profile.showStaff ? paragraph(`Changed by: ${doc.changedByName || 'Staff'}`) : ''}${profile.showStaff ? paragraph(kot && doc.createdByName ? `Sent by: ${doc.createdByName}` : '') + paragraph(doc.assignedToName ? `Staff: ${doc.assignedToName}` : '') : ''}${!kot && profile.showCustomer && doc.customerName ? paragraph(`Guest: ${doc.customerName}`) + paragraph(doc.customerPhone) + paragraph(doc.customerEmail) + paragraph(doc.customerAddress) : ''}</section>`;
+  const customerDetails =
+    kot && profile.showCustomer
+      ? [
+          doc.customerName && paragraph(`Name: ${doc.customerName}`),
+          doc.customerPhone && paragraph(`Phone: ${doc.customerPhone}`),
+          doc.customerAddress && paragraph(`Address: ${doc.customerAddress}`),
+        ]
+          .filter(Boolean)
+          .join('')
+      : '';
+  const customer = customerDetails
+    ? `<section class="customer-details" aria-label="Customer details">${customerDetails}</section>`
+    : '';
+  const itemHeading = kot
+    ? '<div class="kot-items-heading"><span>Item</span><span class="quantity-heading">Qty.</span></div>'
+    : '';
   const totals = kot
     ? ''
     : `<section class="totals">${pair('Subtotal', money(doc.subtotalCents))}${Number(doc.discountCents) > 0 ? pair('Discount', '−' + money(doc.discountCents)) : ''}${pair('Tax', money(doc.taxCents))}${pair('TOTAL', money(doc.totalCents), 'grand-total')}${doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}</section><section class="payment">${paragraph(human(doc.paymentStatus).toUpperCase(), 'payment-status')}${(doc.payments || []).map((p) => pair(human(p.method), money(p.amountCents))).join('')}${doc.accountBill ? pair('Collected', money(doc.accountBill.collectedCents)) + pair('Balance due', money(doc.accountBill.outstandingCents)) + paragraph(doc.accountBill.dueOn ? `Due: ${doc.accountBill.dueOn}` : '') : ''}</section>`;
@@ -212,15 +229,19 @@ h1{font-size:${fontSize + 8}px;line-height:1.15;margin:0 0 0.75mm;font-weight:${
 h2{font-size:${fontSize + 5}px;line-height:1.2;margin:1.1mm 0 0;font-weight:${strongWeight}}
 p{margin:0.65mm 0;white-space:pre-wrap}
 .restaurant-logo{display:block;max-width:44mm;max-height:22mm;width:auto;height:auto;object-fit:contain;margin:0 auto 1mm}
-.metadata{padding:1mm 0 1.2mm;border-bottom:2px solid #000}
+.metadata,.customer-details{padding:1mm 0 1.2mm;border-bottom:2px solid #000}
 .kitchen-name{font-weight:${strongWeight}}
-.service-name{font-size:${fontSize + 4}px;font-weight:${strongWeight}}
+.service-name{font-size:${fontSize + 4}px;font-weight:${strongWeight};text-transform:capitalize}
 .service-type{text-transform:capitalize}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2mm;margin:0.65mm 0}
 .pair>strong{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .items{padding:0;border-bottom:2px solid #000}
-.kot-item{display:grid;grid-template-columns:minmax(12mm,max-content) minmax(0,1fr);gap:2mm;padding:1.5mm 0;break-inside:avoid}
-.qty{font-size:${itemSize + 2}px;font-weight:${strongWeight};line-height:1.2}
+.kot-item,.kot-items-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(8mm,max-content);column-gap:2mm;align-items:start}
+.kot-item{padding:1.25mm 0;break-inside:avoid}
+.kot-items-heading{padding-top:1mm;break-after:avoid}
+.quantity-heading,.qty{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.qty{font-size:${itemSize}px;font-weight:${strongWeight};line-height:1.25}
+.item-action{grid-column:1/-1}
 .item-name{font-size:${itemSize}px;font-weight:${strongWeight};line-height:1.25;display:block}
 .item-description{min-width:0}
 .note{font-size:${fontSize}px;font-weight:${noteWeight};margin-top:0.65mm;white-space:pre-wrap}
@@ -239,5 +260,5 @@ p{margin:0.65mm 0;white-space:pre-wrap}
 footer{text-align:center;white-space:pre-wrap;padding-top:1.5mm;font-size:${fontSize}px;font-weight:${bodyWeight}}
 strong{font-weight:${strongWeight}}
 @media print{@page{size:portrait;margin:0 ${margin}mm}html,body{display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible}#print-document{margin:0;width:${width}mm;max-width:100%;height:auto;max-height:none;overflow:visible}}
-</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}<section class="items">${items}</section>${totals}${footer}</main></body></html>`;
+</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}<section class="items">${itemHeading}${items}</section>${totals}${footer}</main></body></html>`;
 }
