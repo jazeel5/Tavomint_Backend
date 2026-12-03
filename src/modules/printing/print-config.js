@@ -49,6 +49,8 @@ const profile = z
   .object({
     paperWidth: z.union([z.literal(80), z.literal(58)]),
     fontSize: z.union([z.literal(12), z.literal(14), z.literal(16)]),
+    // Older saved settings and clients used bold text without a separate switch.
+    boldText: z.boolean().default(true),
     showLogo: z.boolean(),
     showStaff: z.boolean(),
     showCustomer: z.boolean(),

@@ -149,6 +149,54 @@ export async function verifyPrinting({
     );
     await admin.call('PUT', '/printing/settings', settings);
   });
+  await test('KOT and receipt bold settings save independently and drive server previews', async () => {
+    for (const kotBold of [true, false]) {
+      for (const receiptBold of [true, false]) {
+        const selected = {
+          ...settings,
+          kot: { ...settings.kot, boldText: kotBold },
+          receipt: { ...settings.receipt, boldText: receiptBold },
+        };
+        assert.deepEqual(
+          await admin.call('PUT', '/printing/settings', selected),
+          selected
+        );
+        assert.deepEqual(
+          await admin.call('GET', '/printing/settings'),
+          selected
+        );
+        for (const kind of ['kot', 'receipt']) {
+          const { html } = await admin.call('POST', '/printing/preview', {
+            kind,
+          });
+          assert.match(
+            html,
+            new RegExp(
+              `strong\\{font-weight:${selected[kind].boldText ? 800 : 400}\\}`
+            )
+          );
+          if (!selected[kind].boldText)
+            assert.doesNotMatch(html, /font-weight:[6-9]00/);
+        }
+      }
+    }
+    const legacy = structuredClone(settings);
+    delete legacy.kot.boldText;
+    delete legacy.receipt.boldText;
+    const restored = await admin.call('PUT', '/printing/settings', legacy);
+    assert.equal(restored.kot.boldText, true);
+    assert.equal(restored.receipt.boldText, true);
+    await admin.call(
+      'PUT',
+      '/printing/settings',
+      {
+        ...settings,
+        kot: { ...settings.kot, boldText: 'false' },
+      },
+      400
+    );
+    await admin.call('PUT', '/printing/settings', settings);
+  });
   await test('Agent pairing reveals one random token, stores only its hash and uses bearer-only authentication', async () => {
     agentA = await admin.call(
       'POST',

@@ -7,8 +7,8 @@ Frontend: [Tavomint_Frontend](https://github.com/jazeel5/Tavomint_Frontend).
 For customizable 80 mm KOTs/receipts and printing from mobile data, see the
 [deployment and printer setup guide](PRINTING.md). The Windows restaurant print
 service is in [print-agent](print-agent/README.md). The latest database schema
-includes migration 017 for kitchen routing; the service itself runs on the
-restaurant PC.
+includes migration 017 for kitchen routing and 018 for combined replacement KOTs;
+the service itself runs on the restaurant PC.
 
 ## Local development
 

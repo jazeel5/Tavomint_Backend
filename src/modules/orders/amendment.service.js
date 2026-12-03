@@ -259,7 +259,10 @@ export async function amendOrderItems(db, orderId, input, user) {
   let ticket = null;
   if (prepared.items.length) {
     const itemIds = await insertItems(db, orderId, prepared.items);
-    ticket = await createKot(db, order, itemIds, user);
+    ticket = await createKot(db, order, itemIds, user, {
+      autoPrint: !removed.length,
+      changeReason: removed.length ? input.reason : null,
+    });
   }
   // All-void tickets remain in history but must not keep kitchen work or a bill
   // open. A shared ticket stays active while any live bill still needs its food.
@@ -280,14 +283,23 @@ export async function amendOrderItems(db, orderId, input, user) {
     ]
   );
   await syncOrderFromKots(db, orderId);
-  const { enqueueKotRemoval } =
+  const { enqueueKotRemoval, enqueueKotReplacement } =
     await import('../printing/printing.repository.js');
-  await enqueueKotRemoval(db, {
-    orderId,
-    itemIds: [...selected],
-    reason: input.reason,
-    user,
-  });
+  if (removed.length && ticket)
+    ticket = await enqueueKotReplacement(db, {
+      order,
+      itemIds: [...selected],
+      tickets: ticket.tickets,
+      reason: input.reason,
+      user,
+    });
+  else
+    await enqueueKotRemoval(db, {
+      orderId,
+      itemIds: [...selected],
+      reason: input.reason,
+      user,
+    });
   await db.query(
     'INSERT INTO order_mutations(order_id,idempotency_key,action,request_hash,result) VALUES($1,$2,$3,$4,$5)',
     [

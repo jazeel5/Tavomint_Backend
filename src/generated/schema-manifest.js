@@ -69,5 +69,9 @@ export default [
   {
     "name": "017_kitchen_printer_routing.sql",
     "checksum": "bc07865736c42e016d77d891bbd6004bfef5cb007bee65b7e0ba6a3e3d48d18f"
+  },
+  {
+    "name": "018_kot_change_context.sql",
+    "checksum": "3344ac8e1f33da7c8fea6815b0dfd985d9e70b4631b17ad053e9cb220dc7ddb9"
   }
 ];

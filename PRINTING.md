@@ -70,7 +70,9 @@ was applied to the same Neon database used by the deployed backend.
    An administrator can remove the logo or hide it independently on either copy.
 3. Keep both paper profiles at **80 mm**. Both default to **Standard — 14 px**.
    The other choices are **Compact — 12 px** and **Large — 16 px**. Each has
-   separate text size, visible fields and footer settings. Preview before saving.
+   separate text size, **Bold text**, visible fields and footer settings. Clear
+   **Bold text** for normal-weight printing, independently for the KOT and bill.
+   Preview before saving. Existing profiles keep bold enabled until changed.
    Existing saved 14/16 px selections are retained; older 18 px settings are
    read as 16 px. Choose Standard and save if you want to change a saved profile.
 4. Save print settings. New jobs use them. Existing queued jobs keep the layout
@@ -195,8 +197,15 @@ printers reachable by that device and needs its thermal driver/paper settings.
 Open an active, unpaid order and choose **Edit KOT**. Mark whole item lines for
 removal, add any replacement dishes, and enter a removal reason before saving.
 The save is atomic: the bill, ingredient allocation, audit history and print
-queue change together. Removed lines stay crossed out on their original KOT;
-new dishes receive a new batch ticket.
+queue change together. Save a removal and its replacement in the same change:
+each affected kitchen receives one updated KOT with its removed dish crossed out
+and its new dish marked **NEW — PREPARE**. For example, replacing Chicken fry
+with Chicken tikka fry in the food kitchen produces one update showing both.
+The original KOT remains in the history. Bills contain only the active dishes.
+
+When a replacement belongs to a different kitchen, the original kitchen receives
+the removal and the destination kitchen receives the new dish. A kitchen never
+receives another kitchen's food as a preparation instruction.
 
 Unused ingredients can be returned to stock per removed line. This is off by
 default: prepared food stays consumed and is not restored again if the remaining
@@ -205,19 +214,23 @@ its replacement. Use **Cancel order** when removing the entire order.
 
 With automatic KOT printing enabled:
 
-- An original KOT that was waiting to print is cancelled and replaced with an
-  updated KOT when no earlier copy may have printed.
-- If printing already started or a copy was sent, a separate **REMOVAL NOTICE —
-  DO NOT PREPARE** contains only the newly removed dishes. Remaining dishes are
-  not sent again as new kitchen work.
+- A replacement creates one change ticket per affected kitchen. If its original
+  KOT was still waiting to print, the new ticket also preserves any remaining
+  dishes that have not been sent, marked **PREPARE**.
+- If printing already started or a copy was sent, already-sent remaining dishes
+  are not sent again as new kitchen work. The update contains the removed lines
+  and new additions for that kitchen. A removal-only notice is clearly marked
+  **REMOVAL NOTICE — DO NOT PREPARE**.
 - Pending bills with old item totals are cancelled. Open the current receipt to
   request a new copy. Old item snapshots cannot be retried after an amendment.
 - Removal notices remain printable even when their entire batch was removed.
   Their explicit reprints retain the original removal list for seven days;
   expired notices cannot be regenerated from a different, newer removal list.
 
-Apply migrations **015 and 016**, as well as printing migration **014**, before
-deploying the updated backend. Existing production data is preserved; do not run
+Apply all migrations through **018**, which adds replacement-ticket history,
+before serving the updated backend. The production Vercel build applies pending
+migrations and verifies the schema before activation. Existing production data
+is preserved; do not run
 the sample seed on Neon. Older or split/merged coupon bills may reject removals
 when the original coupon terms cannot safely be reapplied. The API explains the
 restriction without partially saving changes.

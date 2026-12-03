@@ -71,6 +71,56 @@ test('both thermal profiles accept 12, 14 and 16 px and reject unsupported write
   }
 });
 
+test('KOT and receipt bold settings default to enabled and can be changed independently', () => {
+  assert.equal(defaultPrintConfig.kot.boldText, true);
+  assert.equal(defaultPrintConfig.receipt.boldText, true);
+  for (const kotBold of [false, true]) {
+    for (const receiptBold of [false, true]) {
+      const config = {
+        ...defaultPrintConfig,
+        kot: { ...defaultPrintConfig.kot, boldText: kotBold },
+        receipt: { ...defaultPrintConfig.receipt, boldText: receiptBold },
+      };
+      const parsed = printConfigSchema.parse(config);
+      assert.equal(parsed.kot.boldText, kotBold);
+      assert.equal(parsed.receipt.boldText, receiptBold);
+      assert.deepEqual(parseStoredPrintConfig(config), parsed);
+    }
+  }
+});
+
+test('legacy profiles missing boldText retain bold printing without rewriting saved data', () => {
+  const legacy = structuredClone(defaultPrintConfig);
+  delete legacy.kot.boldText;
+  delete legacy.receipt.boldText;
+  const original = structuredClone(legacy);
+  assert.deepEqual(printConfigSchema.parse(legacy), defaultPrintConfig);
+  assert.deepEqual(parseStoredPrintConfig(legacy), defaultPrintConfig);
+  assert.deepEqual(legacy, original);
+
+  // A client may only have learned about one of the two profile switches.
+  const partial = {
+    ...legacy,
+    kot: { ...legacy.kot, boldText: false },
+  };
+  const parsed = printConfigSchema.parse(partial);
+  assert.equal(parsed.kot.boldText, false);
+  assert.equal(parsed.receipt.boldText, true);
+});
+
+test('both bold switches require boolean values without coercion', () => {
+  for (const kind of ['kot', 'receipt']) {
+    for (const boldText of ['true', 'false', '', 0, 1, null, [], {}]) {
+      const config = {
+        ...defaultPrintConfig,
+        [kind]: { ...defaultPrintConfig[kind], boldText },
+      };
+      assert.equal(printConfigSchema.safeParse(config).success, false);
+      assert.throws(() => parseStoredPrintConfig(config));
+    }
+  }
+});
+
 test('legacy stored 18 px settings stay readable without mutating saved configuration', () => {
   const stored = {
     ...defaultPrintConfig,

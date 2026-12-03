@@ -385,7 +385,7 @@ export async function verifyMultiKitchen({
       await finish(fastAgent, replacement);
       const removal = await claim(juiceAgent);
       assert.equal(removal.printerKey, juice.printerKey);
-      assert.match(removal.html, /REMOVAL NOTICE — DO NOT PREPARE/);
+      assert.match(removal.html, /REMOVED — DO NOT PREPARE/);
       assert.match(removal.html, /class="kot-item cancelled"/);
       assert.ok(!removal.html.includes('NEW KITCHEN ASSIGNMENT'));
       await finish(juiceAgent, removal);
@@ -513,7 +513,8 @@ export async function verifyMultiKitchen({
         'GET',
         `/kots?status=all&kitchenId=${juice.id}`
       );
-      assert.equal(historical.length, 1);
+      assert.equal(historical.length, 2);
+      assert.ok(historical.some((ticket) => ticket.changeNotice));
       assert.equal(historical[0].kitchenName, juice.name);
       await admin.call('PUT', `/kitchens/${juice.id}`, {
         name: 'Renamed juice kitchen',

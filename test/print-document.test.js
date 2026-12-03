@@ -72,6 +72,21 @@ test('font choices scale receipt text and KOT item emphasis with a 14 px default
   }
 });
 
+test('bold can be disabled independently for every KOT and receipt text element', () => {
+  for (const kind of ['kot', 'receipt']) {
+    const other = kind === 'kot' ? 'receipt' : 'kot';
+    const config = { [kind]: { boldText: false }, [other]: { boldText: true } };
+    const normal = render(kind, { config });
+    const weights = [...normal.matchAll(/font-weight:(\d+)/g)].map((m) => m[1]);
+    assert.ok(weights.length > 10);
+    assert.ok(weights.every((weight) => weight === '400'));
+    assert.match(normal, /strong\{font-weight:400\}/);
+    assert.match(render(other, { config }), /strong\{font-weight:800\}/);
+    assert.match(render(kind), /strong\{font-weight:800\}/);
+    assert.match(normal, /body\{[^}]*font-size:14px/);
+  }
+});
+
 test('KOT and bill customizations are independent and logo is optional', () => {
   const logo = 'data:image/png;base64,iVBORw0KGgo=';
   const config = {
@@ -175,4 +190,78 @@ test('removed KOT lines remain crossed out and cancellation instructions cannot 
   assert.match(notice, /REMOVAL NOTICE — DO NOT PREPARE/);
   assert.match(notice, /Changed by: Manager/);
   assert.doesNotMatch(notice, /Pepsi/);
+});
+
+test('replacement KOT shows removed and new dishes together without cancelling the new dish', () => {
+  const document = {
+    ...samplePrintDocument('kot'),
+    changeNotice: true,
+    changedAt: '2026-01-01T13:05:00Z',
+    changedByName: 'Manager',
+    items: [
+      {
+        name: 'Chicken fry',
+        quantity: 1,
+        changeAction: 'remove',
+        originalKotNumber: 122,
+        voidReason: 'Replace with chicken tikka fry',
+      },
+      {
+        name: 'Chicken tikka fry',
+        quantity: 1,
+        changeAction: 'add',
+        notes: 'Less spicy',
+      },
+      { name: 'Pepsi', quantity: 1, changeAction: 'prepare' },
+    ],
+  };
+  for (const boldText of [true, false]) {
+    const html = render('kot', {
+      document: {
+        ...document,
+        items: [document.items[1]],
+        changeItems: document.items,
+      },
+      config: { kot: { boldText } },
+    });
+    assert.match(html, /UPDATED KOT/);
+    assert.match(html, /Changed by: Manager/);
+    assert.match(html, /Previous KOT #122/);
+    assert.match(
+      html,
+      /class="kot-item cancelled"[^]*REMOVED — DO NOT PREPARE[^]*Chicken fry/
+    );
+    assert.match(
+      html,
+      /class="kot-item"><strong class="qty">1×[^]*NEW — PREPARE[^]*Chicken tikka fry/
+    );
+    assert.match(html, /class="addition-label">PREPARE<\/p>/);
+    assert.match(html, /Note: Less spicy/);
+    assert.equal((html.match(/class="kot-item cancelled"/g) || []).length, 1);
+    assert.doesNotMatch(html, /REMOVAL NOTICE — DO NOT PREPARE/);
+    assert.match(html, /text-decoration:line-through/);
+  }
+  const hiddenStaff = render('kot', {
+    document,
+    config: { kot: { showStaff: false } },
+  });
+  assert.doesNotMatch(hiddenStaff, /Changed by:|Sent by:/);
+  assert.match(hiddenStaff, /REMOVED — DO NOT PREPARE/);
+  const oldKitchen = render('kot', {
+    document: { ...document, items: [], changeItems: [document.items[0]] },
+  });
+  assert.match(oldKitchen, /REMOVAL NOTICE — DO NOT PREPARE/);
+  assert.doesNotMatch(oldKitchen, /class="addition-label"/);
+  assert.doesNotMatch(oldKitchen, /class="item-name">Chicken tikka fry/);
+  const remainingOriginal = render('kot', {
+    document: {
+      ...document,
+      status: 'cancelled',
+      items: [],
+      changeItems: [document.items[0], document.items[2]],
+    },
+  });
+  assert.match(remainingOriginal, /class="addition-label">PREPARE/);
+  assert.doesNotMatch(remainingOriginal, /class="flag">CANCELLED/);
+  assert.doesNotMatch(remainingOriginal, /REMOVAL NOTICE — DO NOT PREPARE/);
 });

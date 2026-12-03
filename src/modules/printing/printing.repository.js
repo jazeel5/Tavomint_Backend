@@ -4,7 +4,7 @@ import { assert, HttpError } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
 import { getSettings } from '../catalog/catalog.repository.js';
 import { getOrders } from '../orders/orders.repository.js';
-import { getKots } from '../kitchen/kitchen.repository.js';
+import { getKots, insertKitchenTicket } from '../kitchen/kitchen.repository.js';
 import { parseStoredPrintConfig } from './print-config.js';
 import { renderPrintDocument } from './print-document.js';
 
@@ -101,18 +101,21 @@ export function markPrintCopy(html) {
     ? html
     : html.replace('<header>', '<header>' + marker);
 }
+const printItems = (document) =>
+  document.changeNotice ? document.changeItems : document.items;
 function assertPrintable(kind, document, purpose = 'normal') {
   // Removal notices never instruct the kitchen to prepare food. Keep them
   // printable even when every line on the original batch has been removed.
   if (purpose === 'removal') return;
   if (kind === 'kot')
     assert(
-      (document.status !== 'cancelled' ||
-        document.items.every(
+      (document.changeNotice ||
+        document.status !== 'cancelled' ||
+        printItems(document).every(
           (item) => item.voidedAt || item.billStatus === 'cancelled'
         )) &&
-        document.items.length &&
-        document.items.some((item) => item.billStatus !== 'cancelled'),
+        printItems(document).length &&
+        printItems(document).some((item) => item.billStatus !== 'cancelled'),
       409,
       'This kitchen ticket includes cancelled items and cannot be sent to the printer.'
     );
@@ -192,6 +195,26 @@ export async function enqueuePrint(
       [kind, sourceId]
     )
   ).rows[0];
+  const forwardedPreparation =
+    kind === 'kot' && purpose === 'normal' && !internalUpdate
+      ? (
+          await db.query(
+            `SELECT 1 FROM kot_change_items context
+       JOIN order_items item ON item.id=context.order_item_id
+       JOIN orders bill ON bill.id=item.order_id
+       WHERE context.original_ticket_id=$1 AND context.action='prepare'
+         AND item.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged')
+         AND EXISTS(SELECT 1 FROM print_jobs copy WHERE copy.kind='kot' AND copy.source_id=context.ticket_id AND copy.purpose='normal' AND copy.status<>'cancelled')
+       LIMIT 1`,
+            [sourceId]
+          )
+        ).rowCount > 0
+      : false;
+  printAssert(
+    !forwardedPreparation || reprintReason,
+    'This batch has preparation items on a later change KOT. Print that change KOT, or check the kitchen and enter a reprint reason before printing the original again.',
+    'PRINT_DUPLICATE'
+  );
   printAssert(
     !previous || reprintReason || internalUpdate,
     'This document already has a print job. Check the queue and enter a reprint reason to print another copy.',
@@ -203,7 +226,7 @@ export async function enqueuePrint(
     kind === 'kot'
       ? [
           ...new Set(
-            document.items
+            printItems(document)
               .filter((item) => item.billStatus === 'cancelled')
               .map((item) => item.billId)
           ),
@@ -259,11 +282,13 @@ export async function enqueuePrint(
       sourceId,
       snapshot?.source_label ||
         sourceLabel(kind, document) +
-          (purpose === 'removal'
-            ? ' · Removed items'
-            : internalUpdate
-              ? ' · Updated items'
-              : ''),
+          (document.changeNotice
+            ? ' · Item changes'
+            : purpose === 'removal'
+              ? ' · Removed items'
+              : internalUpdate
+                ? ' · Updated items'
+                : ''),
       requestKey,
       fingerprint,
       html,
@@ -318,65 +343,195 @@ export async function invalidateOrderPrints(db, orderId) {
     [orderId]
   );
 }
-export async function enqueueKotRemoval(
-  db,
-  { orderId, itemIds, reason, user }
-) {
-  await invalidateOrderPrints(db, orderId);
-  if (!itemIds.length) return;
-  const tickets = (
+// Capture all affected sources before cancelling jobs. A change ticket may
+// reference a still-unprinted line from an earlier ticket, so its revision and
+// approved snapshot must be invalidated together with the original source.
+async function invalidateKotSources(db, itemIds) {
+  if (!itemIds.length) return [];
+  const affected = (
     await db.query(
-      'SELECT DISTINCT ticket_id FROM kot_items WHERE order_item_id=ANY($1::uuid[]) ORDER BY ticket_id',
+      `SELECT ticket_id FROM kot_items WHERE order_item_id=ANY($1::uuid[])
+     UNION SELECT ticket_id FROM kot_change_items WHERE order_item_id=ANY($1::uuid[]) ORDER BY ticket_id`,
       [itemIds]
     )
   ).rows;
-  const config = await getPrintSettings(db);
-  for (const { ticket_id: ticketId } of tickets) {
+  const states = [];
+  for (const { ticket_id: ticketId } of affected) {
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
       `print-source:kot:${ticketId}`,
     ]);
-    await db.query(
-      'UPDATE kot_tickets SET items_revision=items_revision+1 WHERE id=$1',
-      [ticketId]
-    );
     const pending = (
       await db.query(
         "UPDATE print_jobs SET status='cancelled',last_error='Items changed before printing started. Use the updated KOT.',updated_at=now(),finished_at=now() WHERE kind='kot' AND source_id=$1 AND purpose='normal' AND status IN ('queued','claimed') RETURNING id",
         [ticketId]
       )
     ).rowCount;
-    if (!config.autoPrintKot) continue;
-    const possiblyPrinted = (
-      await db.query(
-        "SELECT 1 FROM print_jobs WHERE kind='kot' AND source_id=$1 AND purpose='normal' AND status IN ('printing','sent','uncertain','failed') LIMIT 1",
-        [ticketId]
-      )
-    ).rowCount;
-    const current = await loadPrintSource(db, 'kot', ticketId);
-    const updateBeforeFirstPrint = pending > 0 && !possiblyPrinted;
-    const document = updateBeforeFirstPrint
-      ? current
-      : {
-          ...current,
-          items: current.items.filter((item) => itemIds.includes(item.id)),
-          removalNotice: true,
-          removalReason: reason,
-          changedByName: user.name,
-          changedAt: new Date().toISOString(),
-          changedOrderId: orderId,
-        };
+    const possiblyPrinted =
+      (
+        await db.query(
+          "SELECT 1 FROM print_jobs WHERE kind='kot' AND source_id=$1 AND purpose='normal' AND status IN ('printing','sent','uncertain','failed') LIMIT 1",
+          [ticketId]
+        )
+      ).rowCount > 0;
+    await db.query(
+      'UPDATE kot_tickets SET items_revision=items_revision+1 WHERE id=$1',
+      [ticketId]
+    );
+    states.push({
+      ticketId,
+      pending,
+      possiblyPrinted,
+      document: await loadPrintSource(db, 'kot', ticketId),
+    });
+  }
+  return states;
+}
+
+export async function enqueueKotRemoval(
+  db,
+  { orderId, itemIds, reason, user }
+) {
+  await invalidateOrderPrints(db, orderId);
+  const states = await invalidateKotSources(db, itemIds);
+  const config = await getPrintSettings(db);
+  if (!config.autoPrintKot) return;
+  const remaining = new Set(itemIds);
+  // Preserve all pending change context, including earlier removal instructions.
+  // A previous combined job may be the sole unprinted instruction for several
+  // original batches; do not silently lose those lines on a later removal.
+  for (const state of states.filter(
+    (value) => value.pending && !value.possiblyPrinted
+  )) {
+    const document = state.document;
+    for (const item of printItems(document)) remaining.delete(item.id);
     await enqueuePrint(
       db,
-      { kind: 'kot', sourceId: ticketId, requestKey: randomUUID() },
+      { kind: 'kot', sourceId: state.ticketId, requestKey: randomUUID() },
+      user,
+      { config, replacement: document, internalUpdate: true }
+    );
+  }
+  // One selected item can appear in its original KOT and in a later change
+  // context. Prefer the most recent possibly printed source, without issuing
+  // duplicate removal papers for that same line.
+  const notices = new Map();
+  for (const itemId of remaining) {
+    const candidates = states.filter((state) =>
+      printItems(state.document).some((item) => item.id === itemId)
+    );
+    const selected = candidates.sort(
+      (a, b) =>
+        Number(b.possiblyPrinted) - Number(a.possiblyPrinted) ||
+        b.document.number - a.document.number
+    )[0];
+    if (!selected) continue;
+    if (!notices.has(selected.ticketId))
+      notices.set(selected.ticketId, { state: selected, ids: new Set() });
+    notices.get(selected.ticketId).ids.add(itemId);
+  }
+  for (const { state, ids } of notices.values()) {
+    const document = {
+      ...state.document,
+      // Removal-only follow-ups contain only this edit, never the old additions
+      // retained by the source change ticket's history/preview.
+      changeNotice: false,
+      changeItems: undefined,
+      items: printItems(state.document).filter((item) => ids.has(item.id)),
+      removalNotice: true,
+      removalReason: reason,
+      changedByName: user.name,
+      changedAt: new Date().toISOString(),
+      changedOrderId: orderId,
+    };
+    await enqueuePrint(
+      db,
+      { kind: 'kot', sourceId: state.ticketId, requestKey: randomUUID() },
       user,
       {
         config,
         replacement: document,
         internalUpdate: true,
-        purpose: updateBeforeFirstPrint ? 'normal' : 'removal',
+        purpose: 'removal',
       }
     );
   }
+}
+
+// One replacement operation produces one document for each destination. Existing
+// paper snapshots are never rewritten. Old lines remain owned by their original
+// KOT/bill; the new ticket only stores immutable display references to them.
+export async function enqueueKotReplacement(
+  db,
+  { order, itemIds, tickets, reason, user }
+) {
+  await invalidateOrderPrints(db, order.id);
+  const states = await invalidateKotSources(db, itemIds);
+  const config = await getPrintSettings(db);
+  const groups = new Map();
+  const groupFor = (destination) => {
+    if (!groups.has(destination.kitchenId))
+      groups.set(destination.kitchenId, {
+        destination,
+        ticket: null,
+        context: new Map(),
+      });
+    return groups.get(destination.kitchenId);
+  };
+  for (const ticket of tickets) groupFor(ticket).ticket = ticket;
+  for (const state of states) {
+    const group = groupFor(state.document);
+    // If bytes may have left the PC, include only this amendment's removals.
+    // Otherwise preserve every original unprinted instruction on the new paper.
+    const carried = state.pending > 0 && !state.possiblyPrinted;
+    for (const item of printItems(state.document)) {
+      if (carried || itemIds.includes(item.id))
+        group.context.set(item.id, item);
+    }
+  }
+  const created = [];
+  for (const group of groups.values()) {
+    if (!group.ticket)
+      group.ticket = await insertKitchenTicket(
+        db,
+        order,
+        group.destination,
+        user,
+        reason
+      );
+    const ticket = group.ticket;
+    const contextIds = [...group.context.keys()];
+    if (contextIds.length) {
+      await db.query(
+        `INSERT INTO kot_change_items(ticket_id,order_item_id,original_ticket_id,action)
+         SELECT $1,i.id,m.ticket_id,CASE WHEN i.voided_at IS NOT NULL OR bill.status='cancelled' THEN 'remove' ELSE 'prepare' END
+         FROM order_items i JOIN kot_items m ON m.order_item_id=i.id JOIN orders bill ON bill.id=i.order_id
+         WHERE i.id=ANY($2::uuid[]) AND m.ticket_id<>$1`,
+        [ticket.id, contextIds]
+      );
+    }
+    const document = await loadPrintSource(db, 'kot', ticket.id);
+    const hasPreparation = printItems(document).some(
+      (item) => !item.voidedAt && item.billStatus !== 'cancelled'
+    );
+    if (!hasPreparation)
+      await db.query(
+        "UPDATE kot_tickets SET status='cancelled',updated_at=now() WHERE id=$1",
+        [ticket.id]
+      );
+    if (config.autoPrintKot)
+      await enqueuePrint(
+        db,
+        { kind: 'kot', sourceId: ticket.id, requestKey: randomUUID() },
+        user,
+        {
+          config,
+          internalUpdate: true,
+          purpose: hasPreparation ? 'normal' : 'removal',
+        }
+      );
+    created.push({ ...ticket, number: Number(ticket.number) });
+  }
+  return { ...created[0], tickets: created };
 }
 
 export async function recoverPrintJobs(db) {
@@ -397,7 +552,7 @@ export async function recoverPrintJobs(db) {
   );
   // A cancelled meal must not suddenly print when an offline PC reconnects.
   await db.query(
-    `UPDATE print_jobs j SET status='cancelled',last_error='The kitchen ticket contains cancelled items.',updated_at=now(),finished_at=now() WHERE j.kind='kot' AND j.purpose='normal' AND j.status IN ('queued','claimed') AND (EXISTS(SELECT 1 FROM kot_tickets k WHERE k.id=j.source_id AND (k.items_revision<>j.source_revision OR (k.status='cancelled' AND NOT EXISTS(SELECT 1 FROM kot_items ki JOIN order_items oi ON oi.id=ki.order_item_id WHERE ki.ticket_id=k.id AND oi.voided_at IS NOT NULL)))) OR EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders o ON o.id=i.order_id WHERE m.ticket_id=j.source_id AND o.status='cancelled' AND NOT (o.id=ANY(j.cancelled_bill_ids))))`
+    `UPDATE print_jobs j SET status='cancelled',last_error='The kitchen ticket contains cancelled items.',updated_at=now(),finished_at=now() WHERE j.kind='kot' AND j.purpose='normal' AND j.status IN ('queued','claimed') AND (EXISTS(SELECT 1 FROM kot_tickets k WHERE k.id=j.source_id AND (k.items_revision<>j.source_revision OR (k.status='cancelled' AND k.change_reason IS NULL AND NOT EXISTS(SELECT 1 FROM kot_items ki JOIN order_items oi ON oi.id=ki.order_item_id WHERE ki.ticket_id=k.id AND oi.voided_at IS NOT NULL)))) OR EXISTS(SELECT 1 FROM (SELECT ticket_id,order_item_id FROM kot_items UNION ALL SELECT ticket_id,order_item_id FROM kot_change_items) m JOIN order_items i ON i.id=m.order_item_id JOIN orders o ON o.id=i.order_id WHERE m.ticket_id=j.source_id AND o.status='cancelled' AND NOT (o.id=ANY(j.cancelled_bill_ids))))`
   );
   await db.query(
     `UPDATE print_jobs j SET status='cancelled',last_error='The source bill changed. Print the current bill.',updated_at=now(),finished_at=now() WHERE j.kind='receipt' AND j.status IN ('queued','claimed') AND EXISTS(SELECT 1 FROM orders o WHERE o.id=j.source_id AND (o.status='merged' OR o.items_revision<>j.source_revision))`
@@ -499,7 +654,7 @@ export async function startPrintJob(db, agentId, id, leaseToken) {
     assert(
       job.purpose === 'removal' ||
         job.kind !== 'kot' ||
-        document.items.every(
+        printItems(document).every(
           (item) =>
             item.billStatus !== 'cancelled' ||
             job.cancelled_bill_ids.includes(item.billId)
