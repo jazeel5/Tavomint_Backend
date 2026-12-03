@@ -284,3 +284,18 @@ three simulated kitchen TCP printers plus one bill printer on loopback, includin
 a lost cloud acknowledgement and checks that other kitchens' dishes are excluded.
 It never connects to the restaurant printer IPs. Windows installation and actual
 paper output still require the two test prints in step 4.
+
+
+### Compact receipt layout
+
+New print documents share rows for customer name/phone and order/date/time when
+space permits. Long fields wrap without being cut off on either 58 or 80 mm
+paper. Restaurant headings, logos and section spacing are compact; the selected
+12/14/16 px body size and bold preference still apply. Updated KOTs retain clear
+removal/new-item labels and strikeouts. Payment QR dimensions and quiet zones
+remain unchanged. Previously queued jobs retain their original HTML. No Print
+Agent reinstall is required for template-only changes.
+
+Optional renderer regression check (requires print-agent dependencies and its
+installed Chromium, or set TEST_CHROME_CHANNEL=chrome for local Chrome):
+`node --test print-agent/test/compact-layout.integration.js`.

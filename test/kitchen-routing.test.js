@@ -100,10 +100,10 @@ test('KOT header shows its frozen kitchen name as escaped text without changing 
   const kot = renderPrintDocument({ kind: 'kot', document: doc });
   assert.match(
     kot,
-    /<p class="kitchen-name">Juice &lt;kitchen&gt; &amp; drinks<\/p>/
+    /<span class="kitchen-name">Juice &lt;kitchen&gt; &amp; drinks<\/span>/
   );
   assert.doesNotMatch(
     renderPrintDocument({ kind: 'receipt', document: doc }),
-    /<p class="kitchen-name">/
+    /class="kitchen-name"/
   );
 });

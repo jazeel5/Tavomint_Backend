@@ -122,6 +122,78 @@ test('KOT customer name, phone and multiline address print above item-first quan
   assert.doesNotMatch(addressOnly, /<p>Name:|<p>Phone:/);
 });
 
+test('compact metadata shares short fields while retaining full dates, contact details and service labels', () => {
+  for (const kind of ['kot', 'receipt']) {
+    const html = render(kind, {
+      config: { [kind]: { showCustomer: true } },
+    });
+    assert.match(
+      html,
+      /class="details-row service-row">[^]*?Table 4[^]*?dine in<\/span><\/div>/
+    );
+    assert.match(
+      html,
+      /class="details-row date-row">[^]*?01 Jan 2026<\/span><span>06:30 pm IST<\/span><\/div>/
+    );
+    assert.match(
+      html,
+      /class="details-row customer-row">[^]*?Sample guest<\/span><span>(Phone: )?90000 00000<\/span><\/div>/
+    );
+    assert.match(html, /12 Market Road, Mangaluru/);
+    assert.match(html, /\.details-row\{[^}]*flex-wrap:wrap/);
+    assert.doesNotMatch(
+      html,
+      /text-overflow:ellipsis|line-clamp|overflow:hidden/
+    );
+  }
+  const contactOnly = render('receipt', {
+    document: {
+      ...samplePrintDocument('receipt'),
+      customerName: null,
+      customerEmail: 'guest@example.test',
+    },
+  });
+  assert.match(contactOnly, /90000 00000/);
+  assert.match(contactOnly, /guest@example.test/);
+  assert.match(contactOnly, /12 Market Road, Mangaluru/);
+});
+
+test('compact updated notice keeps explicit item actions and combines cancellation context without hiding it', () => {
+  const document = {
+    ...samplePrintDocument('kot'),
+    changeNotice: true,
+    changeItems: [
+      {
+        name: 'Old dish',
+        quantity: 2,
+        changeAction: 'remove',
+        originalKotNumber: 122,
+        voidReason: 'Wrong dish',
+        billNumber: 46,
+      },
+      { name: 'New dish', quantity: 2, changeAction: 'add' },
+    ],
+  };
+  for (const fontSize of [12, 14, 16]) {
+    const html = render('kot', {
+      document,
+      config: { kot: { fontSize, showNotes: false } },
+    });
+    assert.match(html, /class="change-flag">UPDATED KOT<\/p>/);
+    assert.doesNotMatch(html, /Removed items are crossed out/);
+    assert.match(html, /REMOVED — DO NOT PREPARE/);
+    assert.match(html, /NEW — PREPARE/);
+    assert.match(
+      html,
+      /class="details-row item-context"><span class="removal-reason">Reason: Wrong dish<\/span><span class="allocation">Previous KOT #122<\/span><span class="allocation">Bill #46<\/span>/
+    );
+    assert.match(
+      html,
+      new RegExp(`\\.removal-reason\\{[^}]*font-size:${fontSize}px`)
+    );
+  }
+});
+
 test('font choices scale receipt text and KOT item emphasis with a 14 px default', () => {
   for (const kind of ['kot', 'receipt']) {
     assert.match(render(kind), /body\{[^}]*font-size:14px/);
