@@ -2,6 +2,7 @@
 // Values are text, never templates; external images, scripts and network loads
 // are deliberately excluded from a print job.
 import { receiptPaymentQr } from './upi-qr.js';
+import { printVisibilityDefaults } from './print-config.js';
 
 export const escapePrintHtml = (value) =>
   String(value ?? '').replace(
@@ -39,6 +40,7 @@ const stamp = (value) => {
       ];
 };
 const defaults = {
+  ...printVisibilityDefaults,
   paperWidth: 80,
   fontSize: 14,
   boldText: true,
@@ -185,34 +187,39 @@ export function renderPrintDocument({
       if (kot) {
         const removed = !!item.voidedAt || item.changeAction === 'remove';
         const cancelled = removed || item.billStatus === 'cancelled';
-        const actionLabel = cancelled
-          ? paragraph(
-              removed ? 'REMOVED — DO NOT PREPARE' : 'CANCELLED',
-              'removal-label'
-            )
-          : item.changeAction === 'add'
-            ? paragraph('NEW — PREPARE', 'addition-label')
-            : item.changeAction === 'prepare'
-              ? paragraph('PREPARE', 'addition-label')
-              : '';
+        const actionLabel = !profile.showItemChangeLabels
+          ? ''
+          : cancelled
+            ? paragraph(
+                removed ? 'REMOVED — DO NOT PREPARE' : 'CANCELLED',
+                'removal-label'
+              )
+            : item.changeAction === 'add'
+              ? paragraph('NEW — PREPARE', 'addition-label')
+              : item.changeAction === 'prepare'
+                ? paragraph('PREPARE', 'addition-label')
+                : '';
         const context = row(
           [
             removed
-              ? detail(
+              ? profile.showCancellationReason &&
+                detail(
                   item.voidReason ? `Reason: ${item.voidReason}` : '',
                   'removal-reason'
                 )
               : profile.showNotes &&
                 detail(item.notes ? `Note: ${item.notes}` : '', 'note'),
-            item.originalKotNumber &&
+            profile.showPreviousKot &&
+              item.originalKotNumber &&
               detail(`Previous KOT #${item.originalKotNumber}`, 'allocation'),
-            item.billNumber &&
+            profile.showBillReference &&
+              item.billNumber &&
               Number(item.billNumber) !== Number(doc.orderNumber) &&
               detail(`Bill #${item.billNumber}`, 'allocation'),
           ],
           'item-context'
         );
-        return `<div class="kot-item${cancelled ? ' cancelled' : ''}">${actionLabel ? `<div class="item-action">${actionLabel}</div>` : ''}<div class="item-description"><strong class="item-name">${!removed && cancelled ? 'CANCELLED: ' : ''}${esc(item.name)}</strong>${context}</div><strong class="qty">${esc(item.quantity)}</strong></div>`;
+        return `<div class="kot-item${cancelled ? ' cancelled' : ''}">${actionLabel ? `<div class="item-action">${actionLabel}</div>` : ''}<div class="item-description"><strong class="item-name">${profile.showItemChangeLabels && !removed && cancelled ? 'CANCELLED: ' : ''}${esc(item.name)}</strong>${context}</div><strong class="qty">${esc(item.quantity)}</strong></div>`;
       }
       return `<div class="bill-item"><strong class="item-name">${esc(item.name)}</strong><div class="pair"><span>${esc(item.quantity)} × ${esc(money(item.unitPriceCents))}</span><strong>${esc(money(item.totalCents))}</strong></div>${note(item.notes)}</div>`;
     })
@@ -227,27 +234,39 @@ export function renderPrintDocument({
           : '';
   const heading = row(
     [
-      `<h2>${kot ? 'KOT' : 'Bill'} #${esc(doc.number)}</h2>`,
-      kot && detail(doc.kitchenName, 'kitchen-name'),
+      profile.showDocumentNumber &&
+        `<h2>${kot ? 'KOT' : 'Bill'} #${esc(doc.number)}</h2>`,
+      kot && profile.showKitchen && detail(doc.kitchenName, 'kitchen-name'),
     ],
     'document-heading'
   );
-  const header = `<header>${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}</header>`;
+  const headerContent = `${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}${profile.showRestaurantName ? `<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>` : ''}${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && profile.showChangeNotice && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && profile.showChangeNotice && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}`;
+  const header = headerContent ? `<header>${headerContent}</header>` : '';
   const serviceRow = row(
     [
-      detail(doc.tableName || human(doc.type), 'service-name'),
-      doc.tableName && detail(human(doc.type), 'service-type'),
+      profile.showTable && detail(doc.tableName, 'service-name'),
+      profile.showServiceType &&
+        detail(
+          human(doc.type),
+          profile.showTable && doc.tableName ? 'service-type' : 'service-name'
+        ),
     ],
     'service-row'
   );
   const dateRow = row(
     [
-      kot && detail(`Order #${doc.orderNumber}`),
+      kot &&
+        profile.showOrderNumber &&
+        doc.orderNumber != null &&
+        detail(`Order #${doc.orderNumber}`),
       ...stamp(
         kot
           ? doc.changedAt || doc.createdAt
           : doc.invoiceIssuedAt || doc.createdAt
-      ).map((text) => detail(text)),
+      ).map(
+        (text, index) =>
+          (index === 0 ? profile.showDate : profile.showTime) && detail(text)
+      ),
     ],
     'date-row'
   );
@@ -263,23 +282,30 @@ export function renderPrintDocument({
         'staff-row'
       )
     : '';
-  const metadata = `<section class="metadata">${serviceRow}${dateRow}${staffRow}</section>`;
+  const metadataContent = serviceRow + dateRow + staffRow;
+  const metadata = metadataContent
+    ? `<section class="metadata">${metadataContent}</section>`
+    : '';
   const customerDetails = profile.showCustomer
     ? row(
         [
-          doc.customerName &&
+          profile.showCustomerName &&
+            doc.customerName &&
             detail(`${kot ? 'Name' : 'Guest'}: ${doc.customerName}`),
-          doc.customerPhone &&
+          profile.showCustomerPhone &&
+            doc.customerPhone &&
             detail(`${kot ? 'Phone: ' : ''}${doc.customerPhone}`),
         ],
         'customer-row'
       ) +
-      (!kot ? paragraph(doc.customerEmail) : '') +
-      paragraph(
-        doc.customerAddress
-          ? `${kot ? 'Address: ' : ''}${doc.customerAddress}`
-          : ''
-      )
+      (!kot && profile.showCustomerEmail ? paragraph(doc.customerEmail) : '') +
+      (profile.showCustomerAddress
+        ? paragraph(
+            doc.customerAddress
+              ? `${kot ? 'Address: ' : ''}${doc.customerAddress}`
+              : ''
+          )
+        : '')
     : '';
   const customer = customerDetails
     ? `<section class="customer-details" aria-label="Customer details">${customerDetails}</section>`
@@ -299,8 +325,9 @@ export function renderPrintDocument({
     !doc.invoiceIssuer &&
     (doc.status === 'completed' ||
       ['paid', 'refunded'].includes(doc.paymentStatus));
-  const footer = `${note(doc.notes)}${paragraph(doc.cancellationReason ? `Cancellation: ${doc.cancellationReason}` : '', 'note')}${paragraph(doc.refundReason ? `Refund: ${doc.refundReason}` : '', 'note')}${legacy ? paragraph('Legacy bill: current restaurant details are shown.', 'legacy') : ''}${profile.footer ? `<footer>${esc(profile.footer)}</footer>` : ''}`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${kot ? 'KOT' : 'Bill'} ${esc(doc.number)} · ${esc(issuer.restaurantName || 'Restaurant')}</title><style>
+  const footer = `${note(doc.notes)}${profile.showCancellationReason ? paragraph(doc.cancellationReason ? `Cancellation: ${doc.cancellationReason}` : '', 'note') + paragraph(doc.refundReason ? `Refund: ${doc.refundReason}` : '', 'note') : ''}${legacy ? paragraph('Legacy bill: current restaurant details are shown.', 'legacy') : ''}${profile.footer ? `<footer>${esc(profile.footer)}</footer>` : ''}`;
+  const title = `${kot ? 'KOT' : 'Bill'}${profile.showDocumentNumber ? ` ${doc.number}` : ''}${profile.showRestaurantName ? ` · ${issuer.restaurantName || 'Restaurant'}` : ''}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${esc(title)}</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:#fff;color:#000}
 body{font-family:Arial,Helvetica,sans-serif;font-size:${fontSize}px;font-weight:${bodyWeight};line-height:1.25;-webkit-print-color-adjust:exact;print-color-adjust:exact}

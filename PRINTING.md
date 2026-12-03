@@ -61,6 +61,18 @@ was applied to the same Neon database used by the deployed backend.
 
 ## 3. Save the restaurant branding and print layout
 
+KOT and receipt profiles have independent visibility checkboxes for restaurant,
+order and customer details. KOT controls also cover cancellation reasons,
+service type (Delivery/Takeaway/Dine-in), Updated KOT/removal headings, item
+change labels and previous KOT/split-bill references. Removed items remain
+crossed out even when labels are hidden. Sample, reprint and bill status markers
+remain visible. Preview a layout before selecting **Save print settings**.
+
+These switches need no new migration or Print Agent update. Missing switches in
+older saved settings default on. Older clients preserve stored switch values
+when they omit them from a save. New jobs use the saved choices; queued jobs and
+their copies preserve the original approved layout.
+
 1. In **Settings → Restaurant details**, save your restaurant name and contact
    details.
 2. Under **Receipts & kitchen printing**, upload an optional PNG or JPEG logo.

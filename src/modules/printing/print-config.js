@@ -45,6 +45,34 @@ export function validLogo(value) {
   return false;
 }
 
+// Additive switches default on so stored profiles and older clients retain
+// their previous layout until an administrator explicitly hides a detail.
+export const printVisibilityDefaults = Object.freeze({
+  showRestaurantName: true,
+  showDocumentNumber: true,
+  showServiceType: true,
+  showTable: true,
+  showOrderNumber: true,
+  showDate: true,
+  showTime: true,
+  showCustomerName: true,
+  showCustomerPhone: true,
+  showCustomerAddress: true,
+  showCustomerEmail: true,
+  showKitchen: true,
+  showChangeNotice: true,
+  showItemChangeLabels: true,
+  showCancellationReason: true,
+  showPreviousKot: true,
+  showBillReference: true,
+});
+const visibilityFields = Object.fromEntries(
+  Object.keys(printVisibilityDefaults).map((key) => [
+    key,
+    z.boolean().default(true),
+  ])
+);
+
 const profile = z
   .object({
     paperWidth: z.union([z.literal(80), z.literal(58)]),
@@ -55,6 +83,7 @@ const profile = z
     showStaff: z.boolean(),
     showCustomer: z.boolean(),
     showNotes: z.boolean(),
+    ...visibilityFields,
     footer: z.string().trim().max(300),
   })
   .strict();
@@ -112,13 +141,26 @@ export const printConfigSchema = z
   })
   .strict();
 
-// Full-profile writes from older clients must not clear payment routing that
-// they cannot display. Call under the settings write lock with the raw input.
+// Full-profile writes from older clients must not clear payment routing or
+// switches they cannot display. Call under the settings lock with raw input,
+// before schema defaults have erased the distinction between absent and true.
 export function mergePrintConfigUpdate(input, stored) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     return printConfigSchema.parse(input);
+  const mergeProfile = (incoming, previous) => {
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
+      return incoming;
+    const preserved = Object.fromEntries(
+      ['boldText', ...Object.keys(printVisibilityDefaults)]
+        .filter((key) => !Object.hasOwn(incoming, key))
+        .map((key) => [key, previous?.[key] ?? true])
+    );
+    return { ...preserved, ...incoming };
+  };
   return printConfigSchema.parse({
     ...input,
+    kot: mergeProfile(input.kot, stored?.kot),
+    receipt: mergeProfile(input.receipt, stored?.receipt),
     paymentQr: Object.hasOwn(input, 'paymentQr')
       ? input.paymentQr
       : (stored?.paymentQr ?? defaultPaymentQr),

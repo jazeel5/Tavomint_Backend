@@ -183,9 +183,10 @@ export async function verifyPrinting({
     const legacy = structuredClone(settings);
     delete legacy.kot.boldText;
     delete legacy.receipt.boldText;
+    const beforeLegacyWrite = await admin.call('GET', '/printing/settings');
     const restored = await admin.call('PUT', '/printing/settings', legacy);
-    assert.equal(restored.kot.boldText, true);
-    assert.equal(restored.receipt.boldText, true);
+    assert.equal(restored.kot.boldText, beforeLegacyWrite.kot.boldText);
+    assert.equal(restored.receipt.boldText, beforeLegacyWrite.receipt.boldText);
     await admin.call(
       'PUT',
       '/printing/settings',
@@ -196,6 +197,95 @@ export async function verifyPrinting({
       400
     );
     await admin.call('PUT', '/printing/settings', settings);
+  });
+  await test('Print visibility switches persist independently, preview without saving and survive legacy clients', async () => {
+    const keys = [
+      'showRestaurantName',
+      'showDocumentNumber',
+      'showServiceType',
+      'showTable',
+      'showOrderNumber',
+      'showDate',
+      'showTime',
+      'showCustomerName',
+      'showCustomerPhone',
+      'showCustomerAddress',
+      'showCustomerEmail',
+      'showKitchen',
+      'showChangeNotice',
+      'showItemChangeLabels',
+      'showCancellationReason',
+      'showPreviousKot',
+      'showBillReference',
+    ];
+    const selected = structuredClone(settings);
+    for (const key of keys) {
+      assert.equal(settings.kot[key], true);
+      assert.equal(settings.receipt[key], true);
+      selected.kot[key] = false;
+    }
+    selected.kot.showCustomer = true;
+    selected.kot.showStaff = false;
+    const preview = await admin.call('POST', '/printing/preview', {
+      kind: 'kot',
+      config: selected,
+    });
+    const content = preview.html.split('<main id="print-document"')[1];
+    for (const text of [
+      'KOT #123',
+      'Order #45',
+      'Main kitchen',
+      'Table 4',
+      'dine in',
+      'Sample guest',
+      '90000 00000',
+      '12 Market Road',
+    ])
+      assert.ok(!content.includes(text), text);
+    assert.match(content, /SAMPLE · NOT AN ORDER/);
+    assert.match(content, /Chicken biryani/);
+    assert.deepEqual(
+      await admin.call('GET', '/printing/settings'),
+      settings,
+      'A custom preview must not change saved settings'
+    );
+    try {
+      assert.deepEqual(
+        await admin.call('PUT', '/printing/settings', selected),
+        selected
+      );
+      assert.deepEqual(await admin.call('GET', '/printing/settings'), selected);
+      const legacy = structuredClone(selected);
+      for (const kind of ['kot', 'receipt'])
+        for (const key of keys) delete legacy[kind][key];
+      assert.deepEqual(
+        await admin.call('PUT', '/printing/settings', legacy),
+        selected,
+        'Older clients must not reset hidden fields'
+      );
+      for (const bad of [null, 'false', 0])
+        await admin.call(
+          'PUT',
+          '/printing/settings',
+          { ...selected, kot: { ...selected.kot, showServiceType: bad } },
+          400
+        );
+      const restored = {
+        ...selected,
+        kot: { ...selected.kot, showServiceType: true },
+      };
+      await admin.call('PUT', '/printing/settings', restored);
+      assert.match(
+        (await admin.call('POST', '/printing/preview', { kind: 'kot' })).html,
+        /dine in/
+      );
+      assert.equal(
+        (await admin.call('GET', '/printing/settings')).kot.showChangeNotice,
+        false
+      );
+    } finally {
+      await admin.call('PUT', '/printing/settings', settings);
+    }
   });
   await test('Agent pairing reveals one random token, stores only its hash and uses bearer-only authentication', async () => {
     agentA = await admin.call(
@@ -293,6 +383,41 @@ export async function verifyPrinting({
       { kind: 'kot', sourceId: randomUUID(), requestKey: randomUUID() },
       404
     );
+  });
+  await test('Hiding print details changes future previews but preserves queued paper copies', async () => {
+    const before = (
+      await appPool.query(
+        'SELECT id, html FROM print_jobs WHERE id = ANY($1::uuid[]) ORDER BY id',
+        [[kotJob.id, billJob.id]]
+      )
+    ).rows;
+    try {
+      await admin.call('PUT', '/printing/settings', {
+        ...settings,
+        kot: {
+          ...settings.kot,
+          showServiceType: false,
+          showOrderNumber: false,
+          showDate: false,
+          showTime: false,
+        },
+      });
+      const preview = await admin.call('POST', '/printing/preview', {
+        kind: 'kot',
+        sourceId: order.kotTickets[0].id,
+      });
+      assert.doesNotMatch(preview.html, /class="details-row service-row"/);
+      assert.doesNotMatch(preview.html, /class="details-row date-row"/);
+      const after = (
+        await appPool.query(
+          'SELECT id, html FROM print_jobs WHERE id = ANY($1::uuid[]) ORDER BY id',
+          [[kotJob.id, billJob.id]]
+        )
+      ).rows;
+      assert.deepEqual(after, before);
+    } finally {
+      await admin.call('PUT', '/printing/settings', settings);
+    }
   });
   await test('Concurrent workers claim distinct jobs and cannot start or acknowledge each other’s leases', async () => {
     const [a, b] = await Promise.all([

@@ -300,7 +300,7 @@ test('downloaded e-bills use the same customized thermal document', () => {
   );
 });
 
-test('removed KOT lines remain crossed out and cancellation instructions cannot be hidden', () => {
+test('removed KOT lines remain crossed out and cancellation context is independent of preparation notes', () => {
   const doc = samplePrintDocument('kot');
   doc.items[0].voidedAt = '2026-01-01T13:01:00Z';
   doc.items[0].voidReason = 'Guest changed <meal>';
