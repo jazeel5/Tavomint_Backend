@@ -37,8 +37,58 @@ This small program runs on the **Windows PC inside the restaurant**. A phone out
    .\Start.ps1
    ```
 
+   The agent starts **in the background, without a window or taskbar button**.
+   Once it says it started, you can close PowerShell. Messages are saved in
+   `agent.log` inside your agent state directory, normally
+   `%LOCALAPPDATA%\Tavomint\PrintAgent`. The current and previous logs are kept
+   (approximately 2 MB each); the print journal is retained separately.
+
 7. Confirm the service shows connected in Tavomint. Use a **test KOT and a test receipt**, check which printer receives each, and check the 80 mm layout before turning on automatic KOT printing. The first test uses real paper. Do not press Print again while a job is pending.
-8. Optionally run `.\Install-Startup.ps1`. The program starts in a minimized window at the next sign-in for this Windows user. It is **not a Windows system service** and cannot run while that user is signed out. Set Windows power settings to keep the restaurant PC awake during opening hours. `.\Remove-Startup.ps1` removes this startup entry.
+8. Run `.\Install-Startup.ps1` to start automatically **hidden** at the next
+   sign-in for this Windows user. This replaces the previous minimized startup
+   entry. It is **not a Windows system service** and cannot run while that user
+   is signed out. Keep the PC awake during opening hours.
+   `.\Remove-Startup.ps1` removes automatic startup; it does not stop the
+   currently running agent.
+
+## Updating an existing visible agent
+
+1. In its old PowerShell window, press **Ctrl+C** once and wait for it to finish
+   the current job and return to the prompt. Close that window.
+2. Download the updated backend and replace the agent's program files in the
+   same permanent folder. **Keep your existing `.env` and state/journal folder.**
+   Include the updated `src` folder as well as all `.ps1` files. Run `Setup.ps1`
+   if dependencies have changed; it preserves the existing `.env`.
+3. Open PowerShell in that `print-agent` folder and run:
+
+   ```powershell
+   .\Install-Startup.ps1
+   .\Start.ps1
+   .\Status.ps1
+   ```
+
+4. Confirm **Connected** in Tavomint, then close PowerShell. The agent continues
+   running without a taskbar button. The PC must stay awake, online and signed in.
+
+For later maintenance:
+
+| Command | Purpose |
+| --- | --- |
+| `.\Status.ps1` | Check the local process and find its log. |
+| `.\Status.ps1 -Logs` | Also show the last 30 log lines and startup errors. |
+| `.\Stop.ps1` | Ask the agent to finish its current job and stop safely. |
+| `.\Start.ps1` | Start it in the background again. |
+| `.\Start.ps1 -Foreground` | After stopping it, run visibly for troubleshooting. |
+
+The stop command may report that work is still finishing. Check status again
+before updating or restarting. It does not force-kill Node processes or interrupt
+printer transmission. Starting twice cannot create two workers for the same
+journal. Local **running** status does not prove cloud connectivity or physical
+printer output; check the website's connection and job status too.
+
+After changing `.env`, stop and restart the agent. Do not delete its journal.
+Background mode prevents an accidental close from the taskbar; administrators
+can still stop it deliberately using `Stop.ps1` or Windows Task Manager.
 
 ## Separate KOT printers for multiple kitchens
 
@@ -115,7 +165,7 @@ The service sends the receipt directly to the printer, so the browser's A4 print
 
 | Symptom                               | Check                                                                                                                                                  |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| No jobs print                         | PC is awake and signed in; Start.ps1 is running; internet connection; service key enabled; backend URL ends in `/api/print-agent`.                     |
+| No jobs print                         | PC is awake and signed in; run `Status.ps1 -Logs`; check internet, service key and backend URL ending in `/api/print-agent`.                           |
 | Connection refused / failed           | Correct printer IP, printer power and LAN, port 9100 enabled. The PC and printers must be able to communicate; guest Wi-Fi often blocks local devices. |
 | KOT goes to bill printer              | Correct the two `.env` IP assignments and restart the service.                                                                                         |
 | One kitchen stays queued              | Match its printer key in Tavomint with `KITCHEN_PRINTERS`, install the updated agent, and restart. Confirm the key appears on the connected service.   |
@@ -139,6 +189,16 @@ npm run test:render
 ```
 
 Unit tests use simulated printer transports and cloud clients. The render test starts local Chromium, but **never prints** and never contacts production. The program only permits private LAN IPv4 printer addresses. The API must be HTTPS; development-only HTTP is permitted only for `localhost`/`127.0.0.1`/`::1` with `ALLOW_INSECURE_LOCAL_API=true`.
+
+The background-agent tests use a separate temporary installation, test key and
+fake local cloud. On Windows they also run the actual `Start.ps1` launcher, check
+that its Node process has no main window and continues after the launcher exits,
+and verify a second launch cannot start another worker. The Windows print agent
+GitHub Actions workflow runs these tests and checks PowerShell syntax. No real
+printer, service key or production records are used.
+
+Windows launcher references: [CreateNoWindow](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.createnowindow?view=netframework-4.8.1),
+[user sign-in startup entries](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys).
 
 The source uses bounded 48-row Epson raster strips, a 60-second send deadline, no scripts or external resources in render documents, and a 3-metre maximum receipt length. Keep Playwright/Chromium updated. Install the fonts required for any non-Latin menu text on the restaurant PC.
 

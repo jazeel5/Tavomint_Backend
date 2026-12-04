@@ -182,11 +182,19 @@ Follow the [Windows installation guide](print-agent/README.md). In brief:
 3. In Tavomint Settings, create a connection key for the restaurant PC.
 4. Paste the key into the agent's private `.env`. The example already contains
    your two printer IPs and the backend URL; confirm them before starting.
-5. Run `./Start.ps1` and wait for Tavomint to show the print service connected.
+5. Run `./Start.ps1`. It starts in the background without a taskbar window.
+   Wait for Tavomint to show the print service connected, then close PowerShell.
 6. Send one test KOT and one test bill using **Print at restaurant**. Check the
    destination, text, logo, paper width and cutter on each printer.
 7. Enable **Automatically print every new KOT** in Tavomint Settings and save.
-8. Run `./Install-Startup.ps1` if you want it to start at Windows sign-in.
+8. Run `./Install-Startup.ps1` to start hidden at Windows sign-in. Run it again
+   after upgrading to replace the old minimized startup entry.
+
+Use `./Status.ps1 -Logs` to check the agent and read recent log messages, or
+`./Stop.ps1` to finish the current job and stop safely. Logs are in the configured
+state directory (normally `%LOCALAPPDATA%\Tavomint\PrintAgent`). To upgrade an
+older visible version, stop it with Ctrl+C first, then update both the scripts
+and `src` folder while preserving `.env` and the existing journal.
 
 The service prints directly to each LAN printer. The browser's A4 paper setting
 does not affect these jobs. No router port forwarding is needed.

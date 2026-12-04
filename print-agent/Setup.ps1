@@ -23,5 +23,6 @@ Write-Host '1. Paste your PRINT_AGENT_TOKEN from Tavomint printer settings.'
 Write-Host '2. Enter the KOT printer LAN IP in KOT_PRINTER_HOST.'
 Write-Host '3. Enter the bill printer LAN IP in BILL_PRINTER_HOST.'
 Write-Host '4. For more kitchens, add KITCHEN_PRINTERS as the one-line JSON example shows. Match the printer keys in Tavomint settings.'
-Write-Host '5. Save, close Notepad, then run .\Start.ps1. Startup validates every configured key and LAN IP.'
+Write-Host '5. Save, close Notepad, then run .\Start.ps1. The service runs in the background without a taskbar window.'
+Write-Host '6. Run .\Install-Startup.ps1 to start hidden when you sign in. Use .\Status.ps1 -Logs to check it and .\Stop.ps1 to stop safely.'
 Start-Process notepad.exe -ArgumentList ('"' + (Join-Path $PSScriptRoot '.env') + '"')

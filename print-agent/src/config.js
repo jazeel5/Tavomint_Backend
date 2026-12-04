@@ -16,6 +16,14 @@ function port(value, name) {
     throw new Error(`${name} must be a port from 1 to 65535.`);
   return number;
 }
+export function stateDirectory(env = process.env) {
+  return path.resolve(
+    env.PRINT_AGENT_STATE_DIR ||
+      (env.LOCALAPPDATA
+        ? path.join(env.LOCALAPPDATA, 'Tavomint', 'PrintAgent')
+        : '.state')
+  );
+}
 export function readConfig(env = process.env) {
   let api;
   try {
@@ -101,17 +109,11 @@ export function readConfig(env = process.env) {
       printers[key] = { host: target.host.trim(), port: target.port ?? 9100 };
     }
   }
-  const stateDir = path.resolve(
-    env.PRINT_AGENT_STATE_DIR ||
-      (env.LOCALAPPDATA
-        ? path.join(env.LOCALAPPDATA, 'Tavomint', 'PrintAgent')
-        : '.state')
-  );
   return {
     api: api.href.replace(/\/$/, ''),
     token,
     printers,
-    stateDir,
+    stateDir: stateDirectory(env),
     pollMs: 5000,
   };
 }
