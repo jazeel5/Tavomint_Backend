@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { transaction } from '../../db/pool.js';
+import { transaction, readTransaction } from '../../db/pool.js';
 import { manage } from '../auth/auth.js';
 import { id, parse } from '../../shared/validation.js';
 import { assert } from '../../shared/domain.js';
@@ -37,10 +37,7 @@ function requestedMonth(query) {
   return parse(querySchema, query).month || indiaDay().slice(0, 7);
 }
 async function snapshot(work) {
-  return transaction(async (db) => {
-    await db.query(
-      'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
-    );
+  return readTransaction(async (db) => {
     return work(db);
   });
 }

@@ -7,6 +7,7 @@ import {
 import { catalogRouter } from './modules/catalog/catalog.routes.js';
 import { ordersRouter } from './modules/orders/orders.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { dataResetRouter } from './modules/admin/data-reset.routes.js';
 import { draftsRouter } from './modules/orders/drafts.routes.js';
 import { kitchenRouter } from './modules/kitchen/kitchen.routes.js';
 import { operationsRouter } from './modules/operations/operations.routes.js';
@@ -36,6 +37,7 @@ apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  { name: 'data reset', path: '/data-reset', router: dataResetRouter },
   {
     name: 'fulfillment staff',
     path: '/fulfillment/staff',

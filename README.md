@@ -11,6 +11,9 @@ The schema includes migration 019 for secondary customer phone numbers and 020
 for [live fulfillment and delivery staff](FULFILLMENT.md), separate from payment.
 Migration022 adds [automatic attendance, half-day leave and monthly salary
 calculations](ATTENDANCE.md) under Accounts.
+Migration 023 adds an administrator-only [restaurant data reset](DATA-RESET.md)
+in Settings. Deploying it does not delete data; an administrator must review and
+confirm the deletion in the app.
 
 ## Local development
 

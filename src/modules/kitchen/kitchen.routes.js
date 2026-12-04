@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { pool, transaction } from '../../db/pool.js';
+import { pool, transaction, readTransaction } from '../../db/pool.js';
 import { roles } from '../auth/auth.js';
 import { assert, assertStatusTransition } from '../../shared/domain.js';
 import { id, schemas, parse } from '../../shared/validation.js';
@@ -37,10 +37,7 @@ kitchenRouter.get('/', async (req, res) => {
     const page = integer(1, 1000000).parse(req.query.page);
     const pageSize = integer(30, 100).parse(req.query.pageSize);
     return res.json(
-      await transaction(async (db) => {
-        await db.query(
-          'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
-        );
+      await readTransaction(async (db) => {
         return getKotPage(db, { status, kitchenId, page, pageSize });
       })
     );

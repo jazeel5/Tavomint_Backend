@@ -1,5 +1,7 @@
 import pg from 'pg';
 import { config } from '../config/env.js';
+import { staffRequestContext, resetLock } from './request-context.js';
+import { assert } from '../shared/domain.js';
 if (!config.databaseUrl)
   throw new Error(
     'DATABASE_URL is required. Configure server/.env before accessing the database.'
@@ -17,11 +19,33 @@ export const pool = new pg.Pool({
 pool.on('error', (error) =>
   console.error('Database connection error:', error.code || 'unknown')
 );
-export async function transaction(fn) {
+export const readTransaction = (fn) => transaction(fn, { readOnly: true });
+export async function transaction(
+  fn,
+  { dataReset = false, readOnly = false } = {}
+) {
   const client = await pool.connect();
   let brokenConnection;
   try {
-    await client.query('BEGIN');
+    await client.query(
+      readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN'
+    );
+    await client.query(
+      `SELECT ${dataReset ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended($1,0))`,
+      [resetLock]
+    );
+    const context = staffRequestContext.getStore();
+    if (context) {
+      const { rows } = await client.query(
+        'SELECT active,session_version FROM users WHERE id=$1',
+        [context.userId]
+      );
+      assert(
+        rows[0]?.active && rows[0].session_version === context.sessionVersion,
+        401,
+        'Your session expired. Please sign in again.'
+      );
+    }
     const result = await fn(client);
     await client.query('COMMIT');
     return result;

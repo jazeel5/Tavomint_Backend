@@ -7,6 +7,7 @@ import { assert } from '../../shared/domain.js';
 import { schemas, parse } from '../../shared/validation.js';
 import { publicUser, audit } from '../../shared/audit.js';
 import { config } from '../../config/env.js';
+import { staffRequestContext } from '../../db/request-context.js';
 export const csrfToken = (req) =>
   (req.session.csrfToken ||= randomBytes(32).toString('hex'));
 export function csrfProtection(req, res, next) {
@@ -61,7 +62,10 @@ export async function requireAuth(req, res, next) {
     'Your session expired. Please sign in again.'
   );
   req.user = publicUser(rows[0]);
-  next();
+  staffRequestContext.run(
+    { userId: req.user.id, sessionVersion: req.session.sessionVersion },
+    next
+  );
 }
 export const roles =
   (...allowed) =>

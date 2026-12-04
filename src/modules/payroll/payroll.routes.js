@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { pool, transaction } from '../../db/pool.js';
+import { pool, transaction, readTransaction } from '../../db/pool.js';
 import { manage } from '../auth/auth.js';
 import { assert } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
@@ -353,10 +353,7 @@ async function linkedUser(db, userId) {
     );
 }
 async function readSnapshot(fn) {
-  return transaction(async (db) => {
-    await db.query(
-      'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
-    );
+  return readTransaction(async (db) => {
     return fn(db);
   });
 }

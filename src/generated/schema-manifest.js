@@ -89,5 +89,9 @@ export default [
   {
     "name": "022_attendance.sql",
     "checksum": "780e2b965a7e3058728e815221b3a76e0e10f9c867091ccb12e4c4c036080d07"
+  },
+  {
+    "name": "023_data_reset.sql",
+    "checksum": "41fff705005c5091cc459b0e43b7d2c3ad4df6020fedb25afbbc39a06c4c63c7"
   }
 ];

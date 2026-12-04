@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { pool, transaction } from '../../db/pool.js';
+import { pool, transaction, readTransaction } from '../../db/pool.js';
 import { operate, manage } from '../auth/auth.js';
 import { id, parse } from '../../shared/validation.js';
 import { assert } from '../../shared/domain.js';
@@ -154,10 +154,7 @@ const ledgerSql = `WITH ledger AS (
 customerAccountsRouter.get('/customer-accounts', operate, async (req, res) => {
   const v = parse(customerAccountSchemas.query, req.query);
   res.json(
-    await transaction(async (db) => {
-      await db.query(
-        'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
-      );
+    await readTransaction(async (db) => {
       const phoneDigits = v.q.replace(/\D/g, '');
       const filter =
         "WHERE $1='' OR strpos(lower(c.name),lower($1))>0 OR strpos(lower(c.phone),lower($1))>0 OR strpos(lower(c.alternate_phone),lower($1))>0 OR strpos(lower(c.email),lower($1))>0 OR ($2<>'' AND (strpos(regexp_replace(c.phone,'[^0-9]','','g'),$2)>0 OR strpos(regexp_replace(c.alternate_phone,'[^0-9]','','g'),$2)>0))";
@@ -195,10 +192,7 @@ customerAccountsRouter.get(
       v = parse(customerAccountSchemas.detail, req.query),
       args = [customerId, v.pageSize, (v.page - 1) * v.pageSize];
     res.json(
-      await transaction(async (db) => {
-        await db.query(
-          'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
-        );
+      await readTransaction(async (db) => {
         const guest = await customer(db, customerId),
           summary = await accountSummary(db, customerId);
         const bills = (

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { transaction } from '../../db/pool.js';
+import { transaction, readTransaction } from '../../db/pool.js';
 import { roles } from '../auth/auth.js';
 import { id, parse } from '../../shared/validation.js';
 import { getOrders } from '../orders/orders.repository.js';
@@ -158,10 +158,7 @@ fulfillmentRouter.use(staff);
 fulfillmentRouter.get('/orders', async (req, res) => {
   const query = parse(fulfillmentSchemas.query, req.query);
   res.json(
-    await transaction(async (db) => {
-      await db.query(
-        'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'
-      );
+    await readTransaction(async (db) => {
       return listFulfillmentOrders(db, query);
     })
   );
