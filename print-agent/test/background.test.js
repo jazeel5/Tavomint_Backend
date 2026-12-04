@@ -24,7 +24,9 @@ import {
 } from '../src/runtime.js';
 import { stateDirectory } from '../src/config.js';
 
-const exec = promisify(execFile);
+const execNative = promisify(execFile);
+const exec = (file, args, options = {}) =>
+  execNative(file, args, { timeout: 20000, ...options });
 const root = fileURLToPath(new URL('../', import.meta.url));
 async function until(predicate, timeout = 8000) {
   const end = Date.now() + timeout;

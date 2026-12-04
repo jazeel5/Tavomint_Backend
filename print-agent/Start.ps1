@@ -16,17 +16,24 @@ if ($Foreground) {
 }
 # Create the Node process directly without a console. It survives closing this
 # terminal, and does not leave a PowerShell or Node window on the taskbar.
-# No redirected pipes owned by this short-lived launcher: Node writes its own log.
+# Give the child separate standard handles so it cannot hold the launcher's
+# console/output pipes open. Node writes its own bounded file log.
 $StartInfo = New-Object System.Diagnostics.ProcessStartInfo
 $StartInfo.FileName = $Node.Source
 $StartInfo.Arguments = '"' + (Join-Path $PSScriptRoot 'src\index.js') + '" --background'
 $StartInfo.WorkingDirectory = $PSScriptRoot
 $StartInfo.UseShellExecute = $false
 $StartInfo.CreateNoWindow = $true
+$StartInfo.RedirectStandardInput = $true
+$StartInfo.RedirectStandardOutput = $true
+$StartInfo.RedirectStandardError = $true
 $AgentProcess = [System.Diagnostics.Process]::Start($StartInfo)
 try {
     & $Node.Source src/control.js wait $AgentProcess.Id
     if ($LASTEXITCODE -ne 0) { throw 'Run .\Status.ps1 -Logs for details.' }
 } finally {
+    $AgentProcess.StandardInput.Close()
+    $AgentProcess.StandardOutput.Close()
+    $AgentProcess.StandardError.Close()
     $AgentProcess.Dispose()
 }
