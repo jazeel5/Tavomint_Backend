@@ -3,11 +3,11 @@ $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if (-not (Test-Path -LiteralPath '.env')) { throw 'Run .\Setup.ps1 and complete .env first.' }
 if (-not (Test-Path -LiteralPath 'node_modules')) { throw 'Run .\Setup.ps1 first.' }
-$Node = Get-Command node.exe -CommandType Application -ErrorAction Stop
+$Node = Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $NodeVersion = & $Node.Source --version
 if ([int](($NodeVersion -replace '^v', '').Split('.')[0]) -lt 22) { throw 'Node.js 22 or newer is required.' }
 & $Node.Source src/control.js check
-if ($LASTEXITCODE -eq 2) { return }
+if ($LASTEXITCODE -eq 2) { & $Node.Source src/control.js status; return }
 if ($LASTEXITCODE -ne 0) { throw 'Correct the configuration error above before starting.' }
 if ($Foreground) {
     & $Node.Source src/index.js
