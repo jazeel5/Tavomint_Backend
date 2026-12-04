@@ -9,6 +9,8 @@ For customizable 80 mm KOTs/receipts and printing from mobile data, see the
 service is in [print-agent](print-agent/README.md); it runs on the restaurant PC.
 The schema includes migration 019 for secondary customer phone numbers and 020
 for [live fulfillment and delivery staff](FULFILLMENT.md), separate from payment.
+Migration022 adds [automatic attendance, half-day leave and monthly salary
+calculations](ATTENDANCE.md) under Accounts.
 
 ## Local development
 

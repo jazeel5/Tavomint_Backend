@@ -7,24 +7,21 @@ import { assert } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
 import { id, parse, phoneSchema } from '../../shared/validation.js';
 
+import {
+  indiaDay,
+  validPayrollDay,
+  attendanceEmployeeSelect,
+  readAttendance,
+  validateAttendancePeriod,
+} from './attendance.js';
+
 export const payrollRouter = Router();
 payrollRouter.use(['/employees', '/salary-months', '/employee-ledger'], manage);
 const MAX_CENTS = 2147483647;
 const cents = z.number().int().min(0).max(MAX_CENTS);
 const note = z.string().trim().max(1000).default('');
 const method = z.enum(['cash', 'upi', 'bank', 'card']);
-export const indiaDay = (value = new Date()) =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(value);
-export const validPayrollDay = (value) =>
-  typeof value === 'string' &&
-  /^20\d{2}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(value)) &&
-  new Date(value).toISOString().slice(0, 10) === value;
+export { indiaDay, validPayrollDay } from './attendance.js';
 const day = z
   .string()
   .refine(validPayrollDay, 'Choose a valid date between 2000 and 2099.');
@@ -42,6 +39,8 @@ const profileFields = {
   linkedUserId: id.nullable().default(null),
   monthlySalaryCents: cents,
   active: z.boolean().default(true),
+  attendanceStartOn: day.nullable().optional(),
+  attendanceEndOn: day.nullable().optional(),
 };
 const paymentFields = {
   amountCents: cents,
@@ -59,6 +58,10 @@ export const payrollSchemas = {
   month: z
     .object({
       month: monthSchema,
+      attendanceVersion: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       allowanceCents: cents.default(0),
       deductionCents: cents.default(0),
       notes: note,
@@ -159,8 +162,8 @@ export function assertPayrollReversal(
 }
 const hash = (value) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const employeeSelect = `SELECT e.id,e.linked_user_id AS "linkedUserId",e.name,e.phone,e.job_title AS "jobTitle",e.notes,e.monthly_salary_cents AS "monthlySalaryCents",e.active,e.revision,e.created_at AS "createdAt",e.updated_at AS "updatedAt",COALESCE((SELECT sum(l.salary_delta_cents) FROM employee_ledger l WHERE l.employee_id=e.id),0)::float8 AS "salaryDueCents",COALESCE((SELECT sum(l.advance_delta_cents) FROM employee_ledger l WHERE l.employee_id=e.id),0)::float8 AS "advanceBalanceCents" FROM employees e`;
-const monthSelect = `SELECT m.id,m.employee_id AS "employeeId",m.employee_name AS "employeeName",to_char(m.month,'YYYY-MM') AS month,m.base_salary_cents AS "baseSalaryCents",m.allowance_cents AS "allowanceCents",m.deduction_cents AS "deductionCents",m.net_salary_cents AS "netSalaryCents",m.notes,m.created_at AS "createdAt",m.voided_at AS "voidedAt",m.void_reason AS "voidReason",x.id AS "expenseId",a.id AS "accrualEntryId",COALESCE((SELECT sum(CASE WHEN l.kind='salary_payment' THEN l.amount_cents WHEN l.kind='reversal' AND o.kind='salary_payment' THEN -l.amount_cents ELSE 0 END) FROM employee_ledger l LEFT JOIN employee_ledger o ON o.id=l.reversal_of WHERE l.salary_month_id=m.id),0)::float8 AS "paidCents",COALESCE((SELECT sum(CASE WHEN l.kind='salary_payment' THEN l.advance_recovery_cents WHEN l.kind='reversal' AND o.kind='salary_payment' THEN -l.advance_recovery_cents ELSE 0 END) FROM employee_ledger l LEFT JOIN employee_ledger o ON o.id=l.reversal_of WHERE l.salary_month_id=m.id),0)::float8 AS "advanceRecoveredCents",COALESCE((SELECT sum(l.salary_delta_cents) FROM employee_ledger l WHERE l.salary_month_id=m.id),0)::float8 AS "dueCents" FROM salary_months m LEFT JOIN expenses x ON x.salary_month_id=m.id LEFT JOIN employee_ledger a ON a.salary_month_id=m.id AND a.kind='salary_accrual'`;
+const employeeSelect = `SELECT e.id,e.linked_user_id AS "linkedUserId",e.name,e.phone,e.job_title AS "jobTitle",e.notes,e.monthly_salary_cents AS "monthlySalaryCents",e.active,e.revision,to_char(e.attendance_start_on,'YYYY-MM-DD') AS "attendanceStartOn",to_char(e.attendance_end_on,'YYYY-MM-DD') AS "attendanceEndOn",e.created_at AS "createdAt",e.updated_at AS "updatedAt",COALESCE((SELECT sum(l.salary_delta_cents) FROM employee_ledger l WHERE l.employee_id=e.id),0)::float8 AS "salaryDueCents",COALESCE((SELECT sum(l.advance_delta_cents) FROM employee_ledger l WHERE l.employee_id=e.id),0)::float8 AS "advanceBalanceCents" FROM employees e`;
+const monthSelect = `SELECT m.id,m.employee_id AS "employeeId",m.employee_name AS "employeeName",to_char(m.month,'YYYY-MM') AS month,m.base_salary_cents AS "baseSalaryCents",m.allowance_cents AS "allowanceCents",m.deduction_cents AS "deductionCents",m.net_salary_cents AS "netSalaryCents",m.attendance_deduction_cents AS "attendanceDeductionCents",m.attendance_snapshot AS "attendanceSnapshot",m.notes,m.created_at AS "createdAt",m.voided_at AS "voidedAt",m.void_reason AS "voidReason",x.id AS "expenseId",a.id AS "accrualEntryId",COALESCE((SELECT sum(CASE WHEN l.kind='salary_payment' THEN l.amount_cents WHEN l.kind='reversal' AND o.kind='salary_payment' THEN -l.amount_cents ELSE 0 END) FROM employee_ledger l LEFT JOIN employee_ledger o ON o.id=l.reversal_of WHERE l.salary_month_id=m.id),0)::float8 AS "paidCents",COALESCE((SELECT sum(CASE WHEN l.kind='salary_payment' THEN l.advance_recovery_cents WHEN l.kind='reversal' AND o.kind='salary_payment' THEN -l.advance_recovery_cents ELSE 0 END) FROM employee_ledger l LEFT JOIN employee_ledger o ON o.id=l.reversal_of WHERE l.salary_month_id=m.id),0)::float8 AS "advanceRecoveredCents",COALESCE((SELECT sum(l.salary_delta_cents) FROM employee_ledger l WHERE l.salary_month_id=m.id),0)::float8 AS "dueCents" FROM salary_months m LEFT JOIN expenses x ON x.salary_month_id=m.id LEFT JOIN employee_ledger a ON a.salary_month_id=m.id AND a.kind='salary_accrual'`;
 const entrySelect = `SELECT l.id,l.employee_id AS "employeeId",l.employee_name AS "employeeName",l.salary_month_id AS "salaryMonthId",to_char(m.month,'YYYY-MM') AS month,l.kind,l.amount_cents AS "amountCents",l.advance_recovery_cents AS "advanceRecoveryCents",l.salary_delta_cents AS "salaryDeltaCents",l.advance_delta_cents AS "advanceDeltaCents",l.method,to_char(l.paid_on,'YYYY-MM-DD') AS "paidOn",l.reference,l.notes,u.name AS "actorName",l.created_at AS "createdAt",l.reversal_of AS "reversalOf",r.id AS "voidedByEntryId" FROM employee_ledger l JOIN users u ON u.id=l.actor_id LEFT JOIN salary_months m ON m.id=l.salary_month_id LEFT JOIN employee_ledger r ON r.reversal_of=l.id`;
 async function getEmployee(db, employeeId) {
   const row = (await db.query(`${employeeSelect} WHERE e.id=$1`, [employeeId]))
@@ -403,9 +406,20 @@ payrollRouter.post('/employees', async (req, res) => {
       return { data: await getEmployee(db, prior.id), replay: true };
     }
     await linkedUser(db, value.linkedUserId);
+    const start =
+      value.attendanceStartOn === undefined
+        ? indiaDay()
+        : value.attendanceStartOn;
+    const end =
+      value.attendanceEndOn || (!value.active && start ? indiaDay() : null);
+    assert(
+      !end || (start && end >= start),
+      400,
+      'Last working day must be on or after the attendance start date.'
+    );
     const row = (
       await db.query(
-        'INSERT INTO employees(linked_user_id,name,phone,job_title,notes,monthly_salary_cents,active,created_by,creation_key,creation_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',
+        'INSERT INTO employees(linked_user_id,name,phone,job_title,notes,monthly_salary_cents,active,created_by,creation_key,creation_hash,attendance_start_on,attendance_end_on) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id',
         [
           value.linkedUserId,
           value.name,
@@ -417,6 +431,8 @@ payrollRouter.post('/employees', async (req, res) => {
           req.user.id,
           value.idempotencyKey,
           requestHash,
+          start,
+          end,
         ]
       )
     ).rows[0];
@@ -437,8 +453,23 @@ payrollRouter.put('/employees/:id', async (req, res) => {
         'This employee profile changed. Refresh before saving again.'
       );
       await linkedUser(db, value.linkedUserId);
+      const profile = await getEmployee(db, employeeId);
+      const start =
+        value.attendanceStartOn === undefined
+          ? profile.attendanceStartOn
+          : value.attendanceStartOn;
+      let end =
+        value.attendanceEndOn === undefined
+          ? profile.attendanceEndOn
+          : value.attendanceEndOn;
+      if (employee.active && !value.active && start && !end) end = indiaDay();
+      if (
+        start !== profile.attendanceStartOn ||
+        end !== profile.attendanceEndOn
+      )
+        await validateAttendancePeriod(db, employeeId, start, end);
       await db.query(
-        'UPDATE employees SET linked_user_id=$1,name=$2,phone=$3,job_title=$4,notes=$5,monthly_salary_cents=$6,active=$7,revision=revision+1,updated_at=now() WHERE id=$8',
+        'UPDATE employees SET linked_user_id=$1,name=$2,phone=$3,job_title=$4,notes=$5,monthly_salary_cents=$6,active=$7,attendance_start_on=$9,attendance_end_on=$10,revision=revision+1,updated_at=now() WHERE id=$8',
         [
           value.linkedUserId,
           value.name,
@@ -448,6 +479,8 @@ payrollRouter.put('/employees/:id', async (req, res) => {
           value.monthlySalaryCents,
           value.active,
           employeeId,
+          start,
+          end,
         ]
       );
       await audit(db, req.user.id, 'employee.updated', 'employee', employeeId);
@@ -488,16 +521,45 @@ payrollRouter.post('/employees/:id/salary-months', async (req, res) => {
       requestHash
     );
     if (prior) return { data: prior, replay: true };
+    const profile = (
+      await db.query(`${attendanceEmployeeSelect} WHERE id=$1`, [employeeId])
+    ).rows[0];
+    const attendance = await readAttendance(db, profile, value.month);
     assert(
-      employee.active,
+      employee.active || (attendance.enabled && attendance.eligibleDays > 0),
       409,
-      'Inactive employees cannot receive a new salary month.'
+      'Inactive employees can only receive salary for their recorded employment period.'
     );
+    if (attendance.enabled) {
+      assert(
+        attendance.canPost,
+        409,
+        'This attendance month is still in progress. Post salary after the month ends, or record an advance now.'
+      );
+    }
+    if (attendance.enabled || value.attendanceVersion)
+      assert(
+        value.attendanceVersion === attendance.version,
+        409,
+        'Salary or attendance changed. Refresh the attendance preview before posting salary.'
+      );
+    const attendanceDeduction = attendance.enabled
+      ? attendance.attendanceDeductionCents
+      : 0;
+    const totalDeduction = value.deductionCents + attendanceDeduction;
     const net = salaryNetCents(
       employee.monthly_salary_cents,
       value.allowanceCents,
-      value.deductionCents
+      totalDeduction
     );
+    const {
+      employee: ignoredEmployee,
+      locked,
+      salaryMonthId,
+      postedSnapshot,
+      today,
+      ...attendanceSnapshot
+    } = attendance;
     assert(
       !(
         await db.query(
@@ -510,17 +572,19 @@ payrollRouter.post('/employees/:id/salary-months', async (req, res) => {
     );
     const month = (
       await db.query(
-        'INSERT INTO salary_months(employee_id,employee_name,month,base_salary_cents,allowance_cents,deduction_cents,net_salary_cents,notes,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
+        'INSERT INTO salary_months(employee_id,employee_name,month,base_salary_cents,allowance_cents,deduction_cents,net_salary_cents,notes,created_by,attendance_deduction_cents,attendance_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id',
         [
           employeeId,
           employee.name,
           `${value.month}-01`,
           employee.monthly_salary_cents,
           value.allowanceCents,
-          value.deductionCents,
+          totalDeduction,
           net,
           value.notes,
           req.user.id,
+          attendanceDeduction,
+          attendance.enabled ? JSON.stringify(attendanceSnapshot) : null,
         ]
       )
     ).rows[0];

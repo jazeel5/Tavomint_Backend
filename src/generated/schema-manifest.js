@@ -85,5 +85,9 @@ export default [
   {
     "name": "021_meal_offers.sql",
     "checksum": "849b80fefdc3df49442cdc7250383c61bf2cc70da009b454b646591c839e2fb9"
+  },
+  {
+    "name": "022_attendance.sql",
+    "checksum": "780e2b965a7e3058728e815221b3a76e0e10f9c867091ccb12e4c4c036080d07"
   }
 ];

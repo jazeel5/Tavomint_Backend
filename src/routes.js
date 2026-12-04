@@ -18,6 +18,7 @@ import {
 import { cashReportsRouter } from './modules/cash/cash.routes.js';
 import { menuOptionsRouter } from './modules/catalog/menu-options.routes.js';
 import { salesRouter } from './modules/sales/sales.routes.js';
+import { attendanceRouter } from './modules/payroll/attendance.routes.js';
 import { payrollRouter } from './modules/payroll/payroll.routes.js';
 import { customerAccountsRouter } from './modules/customer-accounts/customer-accounts.routes.js';
 import { serviceRouter } from './modules/service/service.routes.js';
@@ -55,6 +56,7 @@ export const staffRouteGroups = [
   { name: 'menu options', path: '/', router: menuOptionsRouter },
   { name: 'sales', path: '/', router: salesRouter },
   { name: 'payroll', path: '/', router: payrollRouter },
+  { name: 'attendance', path: '/', router: attendanceRouter },
   { name: 'customer accounts', path: '/', router: customerAccountsRouter },
 ];
 for (const { path, router } of staffRouteGroups) apiRouter.use(path, router);
