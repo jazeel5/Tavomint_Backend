@@ -146,10 +146,15 @@ async function fixture(t, handler) {
 test('background agent keeps one worker, persists logs, and finishes an in-flight cloud call before stopping', async (t) => {
   let claim;
   let claims = 0;
+  let holdClaim = false;
   const f = await fixture(t, (req, res) => {
     assert.equal(req.url, '/api/print-agent/claim');
     claims++;
-    claim = res; // Keep current worker tick pending until after Stop is requested.
+    if (holdClaim) claim = res;
+    else {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"job":null}');
+    }
   });
   const journal = await new Journal(f.state).initialize();
   const journalId = journal.instanceId;
@@ -162,7 +167,7 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
   });
   await journal.close();
   const pid = await f.start();
-  await until(() => claim);
+  await until(() => claims > 0);
   assert.equal(runtimeIsActive(readRuntime(f.state)), true);
   const status = await f.control('status', '--logs');
   assert.match(status.stdout, /Print service running/);
@@ -195,7 +200,6 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
     { code: 1 }
   );
   assert.equal(readRuntime(f.state).pid, pid);
-  assert.equal(claims, 1);
   // A stale request from a past run must not affect the current instance.
   await writeFile(
     path.join(f.state, 'stop-00000000-0000-0000-0000-000000000000.json'),
@@ -203,6 +207,11 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
   );
   await delay(1100);
   assert.equal(readRuntime(f.state).status, 'running');
+  // Windows shell startup can take longer than the cloud's 15-second request
+  // deadline. Hold only a fresh claim, after all launcher/status checks finish.
+  holdClaim = true;
+  await until(() => claim);
+  const claimsAtStop = claims;
   const stopping = f.control('stop');
   await until(() => readRuntime(f.state).status === 'stopping');
   assert.equal(runtimeIsActive(readRuntime(f.state)), true);
@@ -210,7 +219,7 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
   claim.end('{"job":null}');
   assert.match((await stopping).stdout, /Print service stopped/);
   assert.equal(readRuntime(f.state).status, 'stopped');
-  assert.equal(claims, 1);
+  assert.equal(claims, claimsAtStop);
   const saved = await new Journal(f.state).initialize();
   assert.equal(saved.instanceId, journalId);
   assert.equal((await saved.get('preserved')).status, 'sent');
@@ -219,14 +228,13 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
 });
 
 test('a hidden fatal error is visible in status/logs and stops instead of restarting', async (t) => {
-  let claim;
+  let fail = false;
   const f = await fixture(t, (_req, res) => {
-    claim = res;
+    res.writeHead(fail ? 401 : 200, { 'Content-Type': 'application/json' });
+    res.end(fail ? '{}' : '{"job":null}');
   });
   await f.start();
-  await until(() => claim);
-  claim.writeHead(401);
-  claim.end();
+  fail = true;
   await until(() => readRuntime(f.state).status === 'failed');
   const result = await f.control('status', '--logs');
   assert.match(result.stdout, /stopped with an error/);
