@@ -1,3 +1,4 @@
+import { expandMealSelection } from './meal-offers.js';
 import {
   assert,
   HttpError,
@@ -206,7 +207,37 @@ export async function amendOrderItems(db, orderId, input, user) {
       [orderId]
     )
   ).rows;
-  const selected = new Set(input.removals.map((line) => line.itemId));
+  const removalIds = expandMealSelection(
+    lines,
+    input.removals.map((line) => line.itemId)
+  );
+  const decisions = new Map(
+    input.removals.map((line) => [line.itemId, line.restoreStock])
+  );
+  for (const line of lines.filter((l) => removalIds.includes(l.id))) {
+    const peers = lines.filter(
+      (l) =>
+        l.meal_snapshot?.id &&
+        l.meal_snapshot.id === line.meal_snapshot?.id &&
+        decisions.has(l.id)
+    );
+    const choices = new Set(peers.map((l) => decisions.get(l.id)));
+    assert(
+      choices.size <= 1,
+      400,
+      'Use the same stock decision for every dish in an offer.'
+    );
+    if (!decisions.has(line.id))
+      decisions.set(line.id, peers.length ? decisions.get(peers[0].id) : false);
+  }
+  input = {
+    ...input,
+    removals: removalIds.map((itemId) => ({
+      itemId,
+      restoreStock: decisions.get(itemId),
+    })),
+  };
+  const selected = new Set(removalIds);
   const removed = lines.filter((line) => selected.has(line.id));
   assert(
     removed.length === selected.size,
@@ -232,6 +263,11 @@ export async function amendOrderItems(db, orderId, input, user) {
   const prepared = input.additions.length
     ? await prepareItems(db, input.additions, order.type)
     : { items: [], quantities: new Map() };
+  assert(
+    remaining.length + prepared.items.length <= 500,
+    400,
+    'An order can contain at most 500 active dish lines.'
+  );
   const couponTerms = await redeemedCouponTerms(db, order, removed.length > 0);
   const totals = amendmentTotals(
     order,

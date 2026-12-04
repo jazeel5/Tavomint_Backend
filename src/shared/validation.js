@@ -33,8 +33,52 @@ export const servicePricesSchema = z
     delivery: cents.optional(),
   })
   .strict();
+const mealChoice = z
+  .object({ id, menuItemId: id, variantId: id.nullable() })
+  .strict();
+const mealGroup = z
+  .object({
+    count: z.number().int().min(1).max(10),
+    choices: z
+      .array(mealChoice)
+      .min(1)
+      .max(60)
+      .refine(
+        (v) =>
+          new Set(v.map((c) => c.id)).size === v.length &&
+          new Set(v.map((c) => c.menuItemId + ':' + (c.variantId || '')))
+            .size === v.length,
+        'Choose each dish and size only once.'
+      ),
+  })
+  .strict();
+export const mealOptionsSchema = z
+  .object({
+    combo: mealGroup.nullable(),
+    complimentary: mealGroup.extend({ required: z.boolean() }).nullable(),
+  })
+  .strict();
+export const mealSelectionsSchema = z
+  .array(
+    z
+      .object({
+        choiceId: id,
+        quantity: z.number().int().min(1).max(10),
+      })
+      .strict()
+  )
+  .max(60)
+  .default([])
+  .refine(
+    (v) => new Set(v.map((c) => c.choiceId)).size === v.length,
+    'Choose each dish only once and adjust its quantity.'
+  )
+  .transform((v) =>
+    [...v].sort((a, b) => a.choiceId.localeCompare(b.choiceId))
+  );
 export const menuOptionsSchema = z
   .object({
+    mealOptions: mealOptionsSchema.optional(),
     shortCode: z
       .string()
       .trim()
@@ -72,6 +116,12 @@ export const menuOptionsSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.mealOptions?.combo && (v.variants.length || v.addOns.length))
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Set combo sizes on its eligible dishes; a combo cannot have separate variants or paid extras.',
+      });
     for (const key of ['variants', 'addOns']) {
       const options = v[key];
       if (
@@ -294,6 +344,8 @@ const items = z
     z
       .object({
         menuItemId: id,
+        comboChoices: mealSelectionsSchema,
+        complimentaryChoices: mealSelectionsSchema,
         variantId: id.nullish(),
         addOnIds: z
           .array(id)

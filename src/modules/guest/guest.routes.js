@@ -14,7 +14,12 @@ import {
   prepareItems,
   requestHash,
 } from '../orders/order.service.js';
-import { schemas, parse, phoneSchema } from '../../shared/validation.js';
+import {
+  schemas,
+  parse,
+  phoneSchema,
+  mealSelectionsSchema,
+} from '../../shared/validation.js';
 
 export const guestPublicRouter = Router();
 export const guestStaffRouter = Router();
@@ -24,6 +29,8 @@ const text = z.string().trim().max(1000).default('');
 const guestItem = z
   .object({
     menuItemId: uuid,
+    comboChoices: mealSelectionsSchema,
+    complimentaryChoices: mealSelectionsSchema,
     variantId: uuid.nullish(),
     addOnIds: z
       .array(uuid)
@@ -174,16 +181,21 @@ async function quote(db, items, type) {
     settings = await getSettings(db);
   const totals = calculateTotals(prepared.items, 0, settings.taxRateBps);
   return {
-    items: prepared.items.map((item) => ({
-      menuItemId: item.menuItemId,
-      variantId: item.variantId || null,
-      addOnIds: item.addOnIds || [],
-      name: item.name,
-      quantity: item.quantity,
-      notes: item.notes,
-      unitPriceCents: item.unitPriceCents,
-      totalCents: item.unitPriceCents * item.quantity,
-    })),
+    items: items.map((input, index) => {
+      const lines = prepared.items.filter((item) => item.sourceIndex === index);
+      const totalCents = lines.reduce(
+        (sum, item) => sum + item.unitPriceCents * item.quantity,
+        0
+      );
+      return {
+        ...input,
+        name: lines
+          .map((item) => item.name + (item.isComplimentary ? ' (free)' : ''))
+          .join(' + '),
+        unitPriceCents: totalCents / input.quantity,
+        totalCents,
+      };
+    }),
     totals,
   };
 }
@@ -457,6 +469,8 @@ guestStaffRouter.post('/guest-requests/:id/accept', async (req, res) => {
       menuItemId: item.menuItemId,
       variantId: item.variantId || null,
       addOnIds: item.addOnIds || [],
+      comboChoices: item.comboChoices || [],
+      complimentaryChoices: item.complimentaryChoices || [],
       quantity: item.quantity,
       notes: item.notes,
     }));

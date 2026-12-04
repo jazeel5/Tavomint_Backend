@@ -30,6 +30,8 @@ function mock({
           rows: [
             {
               id: menuId,
+              meal_options: { combo: null, complimentary: null },
+              mealOptions: { combo: null, complimentary: null },
               name: 'Rice',
               price_cents: 10000,
               available: true,

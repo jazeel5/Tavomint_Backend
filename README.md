@@ -158,3 +158,29 @@ records a payment. Queued HTML, amounts and recipients remain frozen.
 Older clients preserve omitted newer switches and QR settings when saving.
 These template/settings changes need no migration or Print Agent upgrade. See
 [printing setup](PRINTING.md) for the UI controls and verification commands.
+
+### Combos and complimentary dishes
+
+Migration 021 adds configurable meal offers and immutable order-line offer snapshots.
+In **Menu → Sizes, extras & offers → Combos & complimentary dishes**, enable a
+combo, set its dish count and select eligible dishes with their exact portions.
+Set the offer price on the main menu item. A two-dish combo allows either two of
+one dish or one each of two dishes. A combo cannot contain another combo.
+Ordinary dishes and combos can offer optional or required complimentary choices.
+Each complimentary serving costs zero and uses the selected dish's kitchen and
+ingredient recipe. Complimentary options belonging to a component dish do not
+cascade; configure the free choices on the combo itself.
+
+**Settings → Receipts & kitchen printing → Print complimentary items** is separate
+for each document: KOT defaults on and bill defaults off. These controls change
+printing only. Stock, kitchen work, order history and financial totals retain all
+selected dishes. The existing restaurant agent needs no configuration change.
+
+The server validates choice counts, availability, exact variants and offer prices.
+Each actual dish is routed to its kitchen and has an ingredient snapshot. A fixed
+combo price is allocated evenly in whole paise across the included paid dishes for
+item sales reporting; the receipt shows the whole offer price once. Rounding
+remainders are conserved. Complimentary dishes contribute zero revenue. Removing
+or splitting any offer line includes the entire offer and its free dishes; this
+prevents an orphaned free entitlement or a partial fixed-price combo. Historical
+orders keep their saved offer identity, even after menu configuration changes.

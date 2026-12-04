@@ -10,13 +10,60 @@ menuOptionsRouter.put('/menu-items/:id/options', manage, async (req, res) => {
   const menuId = parse(id, req.params.id),
     v = parse(menuOptionsSchema, req.body);
   const result = await transaction(async (db) => {
+    await db.query(
+      "SELECT pg_advisory_xact_lock(hashtext('tavomint-menu-options'))"
+    );
     const parent = (
       await db.query(
-        'SELECT id FROM menu_items WHERE id=$1 AND NOT archived FOR UPDATE',
+        'SELECT id,meal_options FROM menu_items WHERE id=$1 AND NOT archived FOR UPDATE',
         [menuId]
       )
     ).rows[0];
     assert(parent, 404, 'Menu item not found.');
+    assert(
+      !(v.mealOptions ?? parent.meal_options).combo ||
+        (!v.variants.length && !v.addOns.length),
+      400,
+      'Combos use the sizes of their selected dishes and cannot have separate variants or paid extras.'
+    );
+    if (v.mealOptions) {
+      const choices = [
+        ...(v.mealOptions.combo?.choices || []),
+        ...(v.mealOptions.complimentary?.choices || []),
+      ];
+      const menu = await getMenu(db);
+      if (v.mealOptions.combo)
+        assert(
+          !menu.some(
+            (m) =>
+              m.id !== menuId &&
+              [m.mealOptions?.combo, m.mealOptions?.complimentary].some((g) =>
+                g?.choices.some((c) => c.menuItemId === menuId)
+              )
+          ),
+          409,
+          'This dish is included in an offer. Remove it from those offers before turning it into a combo.'
+        );
+      for (const choice of choices) {
+        const dish = menu.find((m) => m.id === choice.menuItemId);
+        assert(
+          dish && dish.id !== menuId && !dish.mealOptions?.combo,
+          400,
+          'Select an existing individual dish, not this item or another combo.'
+        );
+        assert(
+          dish.variants.length
+            ? dish.variants.some((o) => o.id === choice.variantId)
+            : !choice.variantId,
+          400,
+          'Select a valid size for every eligible dish.'
+        );
+      }
+      await db.query('UPDATE menu_items SET meal_options=$1 WHERE id=$2', [
+        JSON.stringify(v.mealOptions),
+        menuId,
+      ]);
+    }
     const existing = (
       await db.query(
         'SELECT id,kind FROM menu_item_options WHERE menu_item_id=$1',

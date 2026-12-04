@@ -58,7 +58,7 @@ export async function getKots(db = pool, filters = {}) {
   }
   const { rows } = await db.query(
     `SELECT k.id,k.number,k.kitchen_id AS "kitchenId",k.kitchen_name AS "kitchenName",k.printer_key AS "printerKey",k.order_id AS "orderId",o.number AS "orderNumber",k.status,k.table_name AS "tableName",k.type,k.notes,o.customer_alternate_phone AS "customerAlternatePhone",o.assigned_to_name AS "assignedToName",k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.created_by_name AS "createdByName",k.legacy,k.change_reason AS "changeReason",k.changed_by_name AS "changedByName",k.changed_at AS "changedAt",
-    COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'billId',i.order_id,'billNumber',bill.number,'billStatus',bill.status,'voidedAt',i.voided_at,'voidReason',i.void_reason,'voidedBy',i.voided_by,'voidedByName',i.voided_by_name,'stockRestored',i.stock_restored) ORDER BY i.created_at,i.id) FROM kot_items ki JOIN order_items i ON i.id=ki.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE ki.ticket_id=k.id),'[]'::json) AS items
+    COALESCE((SELECT json_agg(json_build_object('id',i.id,'menuItemId',i.menu_item_id,'name',i.name,'meal',i.meal_snapshot,'isComplimentary',i.is_complimentary,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents,'totalCents',i.total_cents,'notes',i.notes,'billId',i.order_id,'billNumber',bill.number,'billStatus',bill.status,'voidedAt',i.voided_at,'voidReason',i.void_reason,'voidedBy',i.voided_by,'voidedByName',i.voided_by_name,'stockRestored',i.stock_restored) ORDER BY i.created_at,i.id) FROM kot_items ki JOIN order_items i ON i.id=ki.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE ki.ticket_id=k.id),'[]'::json) AS items
     FROM kot_tickets k JOIN orders o ON o.id=k.order_id ${where} ORDER BY k.created_at ${direction},k.number ${direction}${pagination}`,
     params
   );
@@ -68,7 +68,7 @@ export async function getKots(db = pool, filters = {}) {
   const context = changeIds.length
     ? (
         await db.query(
-          `SELECT c.ticket_id AS "ticketId",c.action AS "changeAction",original.number AS "originalKotNumber",i.id,i.menu_item_id AS "menuItemId",i.name,i.quantity,i.unit_price_cents AS "unitPriceCents",i.total_cents AS "totalCents",i.notes,i.order_id AS "billId",bill.number AS "billNumber",bill.status AS "billStatus",i.voided_at AS "voidedAt",i.void_reason AS "voidReason",i.voided_by_name AS "voidedByName",i.stock_restored AS "stockRestored"
+          `SELECT c.ticket_id AS "ticketId",c.action AS "changeAction",original.number AS "originalKotNumber",i.id,i.menu_item_id AS "menuItemId",i.name,i.meal_snapshot AS meal,i.is_complimentary AS "isComplimentary",i.quantity,i.unit_price_cents AS "unitPriceCents",i.total_cents AS "totalCents",i.notes,i.order_id AS "billId",bill.number AS "billNumber",bill.status AS "billStatus",i.voided_at AS "voidedAt",i.void_reason AS "voidReason",i.voided_by_name AS "voidedByName",i.stock_restored AS "stockRestored"
     FROM kot_change_items c JOIN kot_tickets original ON original.id=c.original_ticket_id JOIN order_items i ON i.id=c.order_item_id JOIN orders bill ON bill.id=i.order_id
     WHERE c.ticket_id=ANY($1::uuid[]) ORDER BY original.number,i.created_at,i.id`,
           [changeIds]

@@ -1,3 +1,4 @@
+import { prepareMealItems } from './meal-offers.js';
 import { createHash } from 'node:crypto';
 import { assert, calculateTotals, quantityMilli } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
@@ -9,7 +10,9 @@ export const requestHash = (value) =>
     .update(
       JSON.stringify(value, (key, v) =>
         (key === 'variantId' && v == null) ||
-        (key === 'addOnIds' && Array.isArray(v) && !v.length)
+        (['addOnIds', 'comboChoices', 'complimentaryChoices'].includes(key) &&
+          Array.isArray(v) &&
+          !v.length)
           ? undefined
           : v
       )
@@ -71,6 +74,9 @@ export async function assertFreeTable(db, tableId, excludeOrderId = null) {
   assert(!rows.length, 409, 'This table already has an active order.');
 }
 export async function prepareItems(db, inputItems, type = 'dine_in') {
+  return prepareMealItems(db, inputItems, type, prepareSingleItems);
+}
+async function prepareSingleItems(db, inputItems, type) {
   const ids = [...new Set(inputItems.map((i) => i.menuItemId))].sort();
   const { rows } = await db.query(
     'SELECT id,name,price_cents,service_prices,available,archived FROM menu_items WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE',
@@ -232,7 +238,7 @@ export async function insertItems(db, orderId, items) {
   const ids = [];
   for (const item of items) {
     const result = await db.query(
-      'INSERT INTO order_items(order_id,origin_order_id,menu_item_id,name,quantity,unit_price_cents,total_cents,notes,stock_recorded,base_name,base_price_cents,variant_snapshot,addons_snapshot) VALUES($1,$1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11) RETURNING id',
+      'INSERT INTO order_items(order_id,origin_order_id,menu_item_id,name,quantity,unit_price_cents,total_cents,notes,stock_recorded,base_name,base_price_cents,variant_snapshot,addons_snapshot,meal_snapshot,is_complimentary) VALUES($1,$1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11,$12,$13) RETURNING id',
       [
         orderId,
         item.menuItemId,
@@ -245,6 +251,8 @@ export async function insertItems(db, orderId, items) {
         item.basePriceCents,
         item.variant ? JSON.stringify(item.variant) : null,
         JSON.stringify(item.addOns || []),
+        item.meal ? JSON.stringify(item.meal) : null,
+        !!item.isComplimentary,
       ]
     );
     ids.push(result.rows[0].id);

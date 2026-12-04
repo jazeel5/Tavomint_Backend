@@ -160,11 +160,13 @@ export const printConfigSchema = z
     autoPrintKot: z.boolean(),
     paymentQr: paymentQrSchema.default(defaultPaymentQr),
     kot: profile.extend({
+      showComplimentary: z.boolean().default(true),
       showPaymentQr: z.boolean().default(false),
       itemBoldText: z.boolean().default(true),
     }),
     receipt: profile
       .extend({
+        showComplimentary: z.boolean().default(false),
         showAddress: z.boolean(),
         showPhone: z.boolean(),
         showPaymentQr: z.boolean().default(true),
@@ -188,6 +190,7 @@ export function mergePrintConfigUpdate(input, stored) {
       return incoming;
     const defaults = {
       ...printVisibilityDefaults,
+      showComplimentary: kind === 'kot',
       boldText: true,
       showPaymentQr: kind === 'receipt',
       qrSizeMm: 30,

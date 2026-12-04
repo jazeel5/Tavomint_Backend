@@ -1,3 +1,4 @@
+import { expandMealSelection } from './meal-offers.js';
 import { randomUUID } from 'node:crypto';
 import { assert, quantityMilli } from '../../shared/domain.js';
 import { getOrder, assertActive } from './orders.repository.js';
@@ -145,6 +146,12 @@ export async function splitBill(db, sourceId, input, user) {
       [sourceId]
     )
   ).rows;
+  assert(
+    new Set(input.itemIds).size === input.itemIds.length,
+    400,
+    'Select each item only once.'
+  );
+  input = { ...input, itemIds: expandMealSelection(lines, input.itemIds) };
   const selected = new Set(input.itemIds);
   assert(
     selected.size === input.itemIds.length,

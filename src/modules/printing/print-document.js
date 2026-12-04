@@ -123,6 +123,7 @@ export function renderPrintDocument({
   const kot = kind === 'kot';
   const profile = {
     ...defaults,
+    showComplimentary: kot,
     ...(kot ? { showCustomer: false, showPaymentQr: false, footer: '' } : {}),
     ...config[kind],
   };
@@ -190,7 +191,16 @@ export function renderPrintDocument({
           item.changeAction === 'remove' ||
           item.billStatus === 'cancelled'
       ));
-  const items = printItems
+  const receiptGroups = new Map();
+  if (!kot)
+    for (const item of printItems) {
+      const key = item.meal?.isCombo ? item.meal.id : item.id;
+      if (!receiptGroups.has(key)) receiptGroups.set(key, []);
+      receiptGroups.get(key).push(item);
+    }
+  const printedMeals = new Set();
+  const items = (kot ? printItems : [...receiptGroups.values()].flat())
+    .filter((item) => !item.isComplimentary || profile.showComplimentary)
     .map((item) => {
       if (kot) {
         const removed = !!item.voidedAt || item.changeAction === 'remove';
@@ -233,7 +243,7 @@ export function renderPrintDocument({
           'item-context'
         );
         const name = profile.showItemNames
-          ? `<strong class="item-name">${esc(item.name)}</strong>`
+          ? `<strong class="item-name">${esc(item.name + (item.isComplimentary ? ' · Complimentary' : ''))}</strong>`
           : '';
         const description =
           name || context
@@ -247,8 +257,26 @@ export function renderPrintDocument({
           : '';
       }
       const name = profile.showItemNames
-        ? `<strong class="item-name">${esc(item.name)}</strong>`
+        ? `<strong class="item-name">${esc(item.name + (item.isComplimentary ? ' · Complimentary' : ''))}</strong>`
         : '';
+      if (item.meal?.isCombo) {
+        const group = receiptGroups.get(item.meal.id);
+        const heading = !printedMeals.has(item.meal.id)
+          ? row(
+              [
+                profile.showItemNames &&
+                  detail(`${item.meal.quantity} × ${item.meal.name}`),
+                profile.showItemPrices &&
+                  detail(
+                    money(group.reduce((sum, line) => sum + line.totalCents, 0))
+                  ),
+              ],
+              'combo-heading'
+            )
+          : '';
+        printedMeals.add(item.meal.id);
+        return `<div class="bill-item">${heading}${row([name, profile.showQuantities && detail(item.quantity)])}${note(item.notes)}</div>`;
+      }
       const quantityPrice = [
         profile.showQuantities ? esc(item.quantity) : '',
         profile.showItemPrices ? esc(money(item.unitPriceCents)) : '',

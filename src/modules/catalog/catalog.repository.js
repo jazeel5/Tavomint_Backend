@@ -17,7 +17,7 @@ export async function getCategories(db = pool) {
 }
 export async function getMenu(db = pool) {
   const { rows } =
-    await db.query(`SELECT m.id,m.category_id AS "categoryId",m.kitchen_id AS "kitchenId",k.name AS "kitchenName",m.name,m.description,m.price_cents AS "priceCents",m.is_veg AS "isVeg",m.available,m.emoji,m.short_code AS "shortCode",m.service_prices AS "servicePrices",
+    await db.query(`SELECT m.id,m.meal_options AS "mealOptions",m.category_id AS "categoryId",m.kitchen_id AS "kitchenId",k.name AS "kitchenName",m.name,m.description,m.price_cents AS "priceCents",m.is_veg AS "isVeg",m.available,m.emoji,m.short_code AS "shortCode",m.service_prices AS "servicePrices",
   COALESCE((SELECT json_agg(json_build_object('inventoryId',r.inventory_id,'quantity',r.quantity)) FROM recipes r WHERE r.menu_item_id=m.id),'[]'::json) AS recipe
   FROM menu_items m JOIN kitchens k ON k.id=m.kitchen_id WHERE NOT m.archived ORDER BY m.name`);
   const options = rows.length
@@ -41,6 +41,39 @@ export async function getMenu(db = pool) {
   }
   return rows.map((row) => ({
     ...row,
+    mealOptions: Object.fromEntries(
+      ['combo', 'complimentary'].map((kind) => {
+        const group = row.mealOptions[kind];
+        return [
+          kind,
+          group
+            ? {
+                ...group,
+                choices: group.choices.map((choice) => {
+                  const dish = rows.find((m) => m.id === choice.menuItemId);
+                  const variants =
+                    byMenu.get(choice.menuItemId)?.variants || [];
+                  const variant = variants.find(
+                    (v) => v.id === choice.variantId
+                  );
+                  return {
+                    ...choice,
+                    name:
+                      (dish?.name || 'Removed dish') +
+                      (variant ? ` (${variant.name})` : ''),
+                    available: !!(
+                      dish?.available &&
+                      !dish.mealOptions.combo &&
+                      dish.id !== row.id &&
+                      (variants.length ? variant?.available : !choice.variantId)
+                    ),
+                  };
+                }),
+              }
+            : null,
+        ];
+      })
+    ),
     requiresVariant: Boolean(byMenu.get(row.id)?.variants.length),
     ...(byMenu.get(row.id) || { variants: [], addOns: [] }),
   }));
