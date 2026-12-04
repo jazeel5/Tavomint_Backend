@@ -22,6 +22,7 @@ export async function getServiceSummary(
     )) AS "availableTables"`;
   const { rows } = await db.query(`SELECT
     count(*)::integer AS "activeKots",
+    (SELECT count(*)::integer FROM orders WHERE fulfillment_status IN ('new','preparing','ready','out_for_delivery') AND status NOT IN ('cancelled','merged') AND payment_status<>'refunded') AS "liveOrders",
     count(*) FILTER (WHERE k.status='ready')::integer AS "readyKots",
     statement_timestamp() AS "updatedAt"${frontDesk}
     FROM kot_tickets k WHERE ${activeKotPredicate}`);

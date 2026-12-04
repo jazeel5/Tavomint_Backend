@@ -4,6 +4,10 @@ import { getOrder, assertActive } from './orders.repository.js';
 import { requestHash, recordOrderAction } from './order.service.js';
 import { syncOrderFromKots } from '../kitchen/kitchen.repository.js';
 import { allocateSplitFinancials, combineBillFinancials } from './bill-math.js';
+import {
+  assertFulfillmentEditable,
+  setFulfillmentState,
+} from '../fulfillment/fulfillment-state.js';
 export async function lockBills(db, ids) {
   await db.query("SELECT pg_advisory_xact_lock(hashtext('poss-bill-lineage'))");
   const unique = [...new Set(ids)].sort();
@@ -40,6 +44,9 @@ function snapshot(order) {
     customerAddress: order.customerAddress,
     assignedTo: order.assignedTo,
     assignedToName: order.assignedToName,
+    fulfillmentStatus: order.fulfillmentStatus,
+    deliveryEmployeeId: order.deliveryEmployeeId,
+    deliveryEmployeeName: order.deliveryEmployeeName,
     subtotalCents: order.subtotalCents,
     discountCents: order.discountCents,
     taxCents: order.taxCents,
@@ -130,6 +137,7 @@ export async function splitBill(db, sourceId, input, user) {
       split: await getOrder(prior.splitId, db),
     };
   assertActive(source);
+  assertFulfillmentEditable(source);
   noLoyalty(source);
   const lines = (
     await db.query(
@@ -197,6 +205,17 @@ export async function splitBill(db, sourceId, input, user) {
       ]
     )
   ).rows[0];
+  await db.query(
+    'UPDATE orders SET preparing_started_at=$1,ready_at=$2,delivery_employee_id=$3,delivery_employee_name=$4,delivery_assigned_at=$5 WHERE id=$6',
+    [
+      source.preparing_started_at,
+      source.ready_at,
+      source.delivery_employee_id,
+      source.delivery_employee_name,
+      source.delivery_assigned_at,
+      child.id,
+    ]
+  );
   await moveLineStock(db, sourceId, child.id, input.itemIds);
   await db.query(
     'UPDATE order_items SET order_id=$1 WHERE id=ANY($2::uuid[])',
@@ -206,8 +225,8 @@ export async function splitBill(db, sourceId, input, user) {
   const { invalidateOrderPrints } =
     await import('../printing/printing.repository.js');
   await invalidateOrderPrints(db, sourceId);
-  await syncOrderFromKots(db, sourceId);
-  await syncOrderFromKots(db, child.id);
+  await syncOrderFromKots(db, sourceId, user);
+  await syncOrderFromKots(db, child.id, user);
   await db.query(
     "INSERT INTO order_bill_links(source_order_id,target_order_id,kind,actor_id,actor_name,reason,snapshot) VALUES($1,$2,'split',$3,$4,$5,$6)",
     [
@@ -264,6 +283,7 @@ export async function mergeBills(db, targetId, input, user) {
     all = [target, ...sources];
   for (const order of all) {
     assertActive(order);
+    assertFulfillmentEditable(order);
     noLoyalty(order);
   }
   assert(
@@ -305,6 +325,10 @@ export async function mergeBills(db, targetId, input, user) {
       "UPDATE orders SET status='merged',merged_into_order_id=$1,bill_snapshot=$2,subtotal_cents=0,discount_cents=0,tax_cents=0,total_cents=0,tax_adjustment_cents=0,updated_at=now() WHERE id=$3",
       [targetId, JSON.stringify(before), source.id]
     );
+    await setFulfillmentState(db, source, 'cancelled', user, {
+      reason: 'Bill merged',
+      targetOrderId: targetId,
+    });
     await invalidateOrderPrints(db, source.id);
     await db.query(
       "INSERT INTO order_bill_links(source_order_id,target_order_id,kind,actor_id,actor_name,reason,snapshot) VALUES($1,$2,'merge',$3,$4,$5,$6)",
@@ -334,7 +358,7 @@ export async function mergeBills(db, targetId, input, user) {
       couponCodes.join(', '),
       targetId,
     ]);
-  await syncOrderFromKots(db, targetId);
+  await syncOrderFromKots(db, targetId, user);
   await recordOrderAction(db, user, targetId, 'bill.merge_received', {
     reason: input.reason,
     sourceOrderIds: input.sourceOrderIds,

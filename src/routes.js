@@ -21,6 +21,8 @@ import { salesRouter } from './modules/sales/sales.routes.js';
 import { payrollRouter } from './modules/payroll/payroll.routes.js';
 import { customerAccountsRouter } from './modules/customer-accounts/customer-accounts.routes.js';
 import { serviceRouter } from './modules/service/service.routes.js';
+import { fulfillmentRouter } from './modules/fulfillment/fulfillment.routes.js';
+import { fulfillmentStaffRouter } from './modules/fulfillment/fulfillment-staff.routes.js';
 import {
   printingRouter,
   printAgentRouter,
@@ -33,6 +35,12 @@ apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  {
+    name: 'fulfillment staff',
+    path: '/fulfillment/staff',
+    router: fulfillmentStaffRouter,
+  },
+  { name: 'fulfillment', path: '/fulfillment', router: fulfillmentRouter },
   { name: 'printing', path: '/printing', router: printingRouter },
   { name: 'service', path: '/', router: serviceRouter },
   { name: 'catalog', path: '/', router: catalogRouter },

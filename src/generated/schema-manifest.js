@@ -77,5 +77,9 @@ export default [
   {
     "name": "019_customer_alternate_phone.sql",
     "checksum": "5bc134ac1c0df9b5520bdb7a0bf2d4f6806482f5fb2c77211cca85158ddd50d6"
+  },
+  {
+    "name": "020_order_fulfillment.sql",
+    "checksum": "65bbaf65dba589627937a7026dfdb62f1e5df09033c7afe27c023b34be85983a"
   }
 ];

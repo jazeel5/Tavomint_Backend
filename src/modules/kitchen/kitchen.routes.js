@@ -77,7 +77,18 @@ kitchenRouter.patch(
         )
       ).rows;
       assert(
-        orders.some((order) => !['cancelled', 'merged'].includes(order.status)),
+        orders.some(
+          (order) =>
+            !['cancelled', 'merged'].includes(order.status) &&
+            order.payment_status !== 'refunded' &&
+            ![
+              'out_for_delivery',
+              'delivered',
+              'collected',
+              'served',
+              'cancelled',
+            ].includes(order.fulfillment_status)
+        ),
         409,
         'All bills for this kitchen ticket are cancelled.'
       );
@@ -92,7 +103,7 @@ kitchenRouter.patch(
         [v.status, ticketId]
       );
       for (const order of orders) {
-        await syncOrderFromKots(db, order.id);
+        await syncOrderFromKots(db, order.id, req.user);
         await recordOrderAction(db, req.user, order.id, `kot.${v.status}`, {
           kotId: ticketId,
           kotNumber: Number(ticket.number),

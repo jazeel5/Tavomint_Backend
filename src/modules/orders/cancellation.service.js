@@ -1,5 +1,9 @@
 import { assert } from '../../shared/domain.js';
 import { recordOrderAction } from './order.service.js';
+import {
+  assertFulfillmentEditable,
+  setFulfillmentState,
+} from '../fulfillment/fulfillment-state.js';
 // Caller owns the bill-lineage lock and the order row lock.
 export async function cancelUnpaidOrder(
   db,
@@ -12,6 +16,7 @@ export async function cancelUnpaidOrder(
     await import('../printing/printing.repository.js');
   // A print start and cancellation must see one committed kitchen state.
   await lockPrintQueue(db);
+  assertFulfillmentEditable(order);
   assert(
     order.payment_status === 'unpaid' &&
       (['open', 'preparing', 'ready'].includes(order.status) ||
@@ -39,6 +44,7 @@ export async function cancelUnpaidOrder(
     "UPDATE orders SET status='cancelled',cancellation_reason=$1,updated_at=now() WHERE id=$2",
     [reason, order.id]
   );
+  await setFulfillmentState(db, order, 'cancelled', user, { reason });
   await invalidateOrderPrints(db, order.id);
   await db.query(
     "UPDATE kot_tickets k SET status='cancelled',updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id WHERE m.ticket_id=k.id AND i.order_id=$1) AND NOT EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders bill ON bill.id=i.order_id WHERE m.ticket_id=k.id AND i.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged'))",

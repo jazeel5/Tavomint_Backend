@@ -1,16 +1,23 @@
 import { pool } from '../../db/pool.js';
 import { assert } from '../../shared/domain.js';
+import {
+  kitchenFulfillment,
+  setFulfillmentState,
+  touchFulfillment,
+  finishedFulfillmentStates,
+} from '../fulfillment/fulfillment-state.js';
 // Shared by the queue and header counts. A ticket follows its current bill
 // allocation after splitting/merging, rather than only its original order.
 export const activeKotPredicate = `(k.status IN ('open','preparing') AND EXISTS(
   SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
   JOIN orders bill ON bill.id=line.order_id
-  WHERE m.ticket_id=k.id AND line.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged')
+  WHERE m.ticket_id=k.id AND line.voided_at IS NULL AND bill.status NOT IN ('cancelled','merged') AND bill.payment_status<>'refunded'
+    AND bill.fulfillment_status IN ('new','preparing','ready')
 ) OR k.status='ready' AND EXISTS(
   SELECT 1 FROM kot_items m JOIN order_items line ON line.id=m.order_item_id
   JOIN orders bill ON bill.id=line.order_id
   WHERE m.ticket_id=k.id AND line.voided_at IS NULL AND bill.payment_status='unpaid'
-    AND bill.status IN ('open','preparing','ready')
+    AND bill.status IN ('open','preparing','ready') AND bill.fulfillment_status IN ('new','preparing','ready')
 ))`;
 function kotFilter({ orderIds, ticketId, status, kitchenId } = {}) {
   const params = [],
@@ -214,9 +221,10 @@ export async function createKot(
   }
   // Keep the existing first-ticket fields for older callers; all new consumers
   // and the order audit have the complete list.
+  await syncOrderFromKots(db, order.id, user);
   return { ...tickets[0], tickets };
 }
-export async function syncOrderFromKots(db, orderId) {
+export async function syncOrderFromKots(db, orderId, user) {
   const { rows } = await db.query(
     "SELECT count(*) FILTER(WHERE status='open')::integer AS opened,count(*) FILTER(WHERE status='preparing')::integer AS preparing,count(*) FILTER(WHERE status='ready')::integer AS ready FROM (SELECT DISTINCT k.id,k.status FROM kot_tickets k JOIN kot_items m ON m.ticket_id=k.id JOIN order_items i ON i.id=m.order_item_id WHERE i.order_id=$1 AND i.voided_at IS NULL) tickets",
     [orderId]
@@ -227,5 +235,26 @@ export async function syncOrderFromKots(db, orderId) {
     "UPDATE orders SET status=$1,updated_at=now() WHERE id=$2 AND payment_status='unpaid' AND status IN ('open','preparing','ready')",
     [status, orderId]
   );
+  const order = (
+    await db.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId])
+  ).rows[0];
+  if (
+    order &&
+    !['cancelled', 'merged'].includes(order.status) &&
+    order.payment_status !== 'refunded' &&
+    !finishedFulfillmentStates.includes(order.fulfillment_status) &&
+    order.fulfillment_status !== 'out_for_delivery'
+  ) {
+    const changed = await setFulfillmentState(
+      db,
+      order,
+      kitchenFulfillment(counts),
+      user,
+      {
+        source: 'kitchen',
+      }
+    );
+    if (!changed) await touchFulfillment(db, orderId);
+  }
   return status;
 }

@@ -34,6 +34,12 @@ import { getPrintSettings } from '../printing/printing.repository.js';
 import { splitBill, mergeBills } from './bill.service.js';
 import { preserveTaxAdjustment } from './bill-math.js';
 import { cancelUnpaidOrder } from './cancellation.service.js';
+import {
+  assertFulfillmentEditable,
+  setFulfillmentState,
+  touchFulfillment,
+} from '../fulfillment/fulfillment-state.js';
+import { syncOrderFromKots } from '../kitchen/kitchen.repository.js';
 import { amendOrderItems } from './amendment.service.js';
 export const ordersRouter = Router();
 ordersRouter.get('/', async (req, res) => {
@@ -103,6 +109,7 @@ ordersRouter.patch('/:id/metadata', serve, async (req, res) => {
   const result = await transaction(async (db) => {
     const order = await lockOrder(db, orderId);
     assertActive(order);
+    assertFulfillmentEditable(order);
     const changes = {};
     if (v.customerId !== undefined && v.customerId !== order.customer_id)
       assert(
@@ -145,7 +152,7 @@ ordersRouter.patch('/:id/metadata', serve, async (req, res) => {
       ]);
       changes.notes = { from: order.notes, to: v.notes };
     }
-    await db.query('UPDATE orders SET updated_at=now() WHERE id=$1', [orderId]);
+    await touchFulfillment(db, orderId);
     await recordOrderAction(
       db,
       req.user,
@@ -203,8 +210,12 @@ ordersRouter.patch(
     const orderId = parse(id, req.params.id),
       v = parse(schemas.status, req.body);
     const result = await transaction(async (db) => {
+      await db.query(
+        "SELECT pg_advisory_xact_lock(hashtext('poss-bill-lineage'))"
+      );
       const order = await lockOrder(db, orderId);
       assertActive(order);
+      assertFulfillmentEditable(order);
       assertStatusTransition(order.status, v.status);
       const shared = await db.query(
         'SELECT 1 FROM kot_items selected JOIN order_items own ON own.id=selected.order_item_id JOIN kot_items other ON other.ticket_id=selected.ticket_id JOIN order_items peer ON peer.id=other.order_item_id WHERE own.order_id=$1 AND own.voided_at IS NULL AND peer.voided_at IS NULL AND peer.order_id<>$1 LIMIT 1',
@@ -226,6 +237,7 @@ ordersRouter.patch(
         'UPDATE orders SET status=$1,updated_at=now() WHERE id=$2',
         [v.status, orderId]
       );
+      await syncOrderFromKots(db, orderId, req.user);
       await recordOrderAction(db, req.user, orderId, `order.${v.status}`, {
         tickets: tickets.map((t) => ({ id: t.id, number: Number(t.number) })),
       });
@@ -292,6 +304,13 @@ ordersRouter.post('/:id/refund', manage, async (req, res) => {
       "UPDATE orders SET payment_status='refunded',refund_reason=$1,refunded_at=now(),updated_at=now() WHERE id=$2",
       [v.reason, orderId]
     );
+    // Refunds reverse money, not an already completed physical handover.
+    if (
+      !['delivered', 'collected', 'served'].includes(order.fulfillment_status)
+    )
+      await setFulfillmentState(db, order, 'cancelled', req.user, {
+        reason: 'Bill refunded',
+      });
     const { reverseLoyalty } = await import('../addons/addons.routes.js');
     await reverseLoyalty(db, orderId, req.user.id);
     const { recordCashRefund } = await import('../cash/cash.routes.js');
@@ -314,6 +333,7 @@ ordersRouter.post('/:id/transfer', serve, async (req, res) => {
   const result = await transaction(async (db) => {
     const order = await lockOrder(db, orderId);
     assertActive(order);
+    assertFulfillmentEditable(order);
     assert(
       order.type === 'dine_in',
       409,
@@ -329,6 +349,7 @@ ordersRouter.post('/:id/transfer', serve, async (req, res) => {
       'UPDATE orders SET table_id=$1,service_table_id=NULL,table_name=$2,updated_at=now() WHERE id=$3',
       [v.tableId, table.name, orderId]
     );
+    await touchFulfillment(db, orderId);
     await recordOrderAction(db, req.user, orderId, 'order.transferred', {
       fromTable: order.table_name,
       toTable: table.name,
@@ -360,6 +381,7 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
       }
     }
     assertActive(order);
+    assertFulfillmentEditable(order);
     const { items, quantities } = await prepareItems(db, v.items, order.type);
     const existing = (
       await db.query(

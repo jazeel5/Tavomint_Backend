@@ -8,6 +8,7 @@ import { id, parse } from '../../shared/validation.js';
 import { audit } from '../../shared/audit.js';
 import { getOrder, lockOrder } from '../orders/orders.repository.js';
 import { recordOrderAction } from '../orders/order.service.js';
+import { updateFulfillment } from '../fulfillment/fulfillment.service.js';
 
 export const addonsRouter = Router();
 const floor = roles('admin', 'manager', 'cashier', 'waiter');
@@ -408,7 +409,7 @@ const readyCondition = `EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON
  AND NOT EXISTS(SELECT 1 FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status NOT IN ('ready','cancelled'))`;
 addonsRouter.get('/pickup-tokens', allStaff, async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT o.id AS "orderId",o.number,o.payment_status AS "paymentStatus",EXISTS(SELECT 1 FROM customer_credit_orders credit WHERE credit.order_id=o.id AND credit.status='open') AS "onAccount",(SELECT max(k.updated_at) FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status='ready') AS "readyAt",(SELECT sum(quantity)::integer FROM order_items WHERE order_id=o.id AND voided_at IS NULL) AS "itemCount" FROM orders o WHERE o.type='takeaway' AND o.status IN ('open','preparing','ready','completed') AND o.payment_status IN ('unpaid','paid') AND o.pickup_collected_at IS NULL AND ${readyCondition} ORDER BY "readyAt",o.number LIMIT 200`
+    `SELECT o.id AS "orderId",o.number,o.payment_status AS "paymentStatus",EXISTS(SELECT 1 FROM customer_credit_orders credit WHERE credit.order_id=o.id AND credit.status='open') AS "onAccount",(SELECT max(k.updated_at) FROM order_items oi JOIN kot_items ki ON ki.order_item_id=oi.id JOIN kot_tickets k ON k.id=ki.ticket_id WHERE oi.order_id=o.id AND oi.voided_at IS NULL AND k.status='ready') AS "readyAt",(SELECT sum(quantity)::integer FROM order_items WHERE order_id=o.id AND voided_at IS NULL) AS "itemCount" FROM orders o WHERE o.type='takeaway' AND o.status IN ('open','preparing','ready','completed') AND o.payment_status IN ('unpaid','paid') AND o.pickup_collected_at IS NULL AND o.fulfillment_status='ready' AND ${readyCondition} ORDER BY "readyAt",o.number LIMIT 200`
   );
   res.json(rows.map((row) => ({ ...row, number: Number(row.number) })));
 });
@@ -416,40 +417,24 @@ addonsRouter.post('/pickup-tokens/:id/collect', serve, async (req, res) => {
   const orderId = parse(id, req.params.id);
   parse(z.object({}).strict(), req.body);
   await transaction(async (db) => {
+    await db.query(
+      "SELECT pg_advisory_xact_lock(hashtext('poss-bill-lineage'))"
+    );
     const order = await lockOrder(db, orderId);
-    const approvedCredit =
-      order.payment_status === 'unpaid' &&
-      Boolean(
-        (
-          await db.query(
-            "SELECT id FROM customer_credit_orders WHERE order_id=$1 AND status='open'",
-            [orderId]
-          )
-        ).rowCount
-      );
     assert(
       order.type === 'takeaway' &&
-        (order.payment_status === 'paid' || approvedCredit) &&
-        order.status === 'completed',
+        ['unpaid', 'paid'].includes(order.payment_status) &&
+        !['cancelled', 'merged'].includes(order.status),
       409,
-      'Only a paid or approved account takeaway order can be collected.'
+      'Only an active takeaway order can be collected.'
     );
-    if (order.pickup_collected_at) return;
-    assert(
-      (
-        await db.query(
-          `SELECT o.id FROM orders o WHERE o.id=$1 AND ${readyCondition}`,
-          [orderId]
-        )
-      ).rowCount,
-      409,
-      'All kitchen tickets must be ready before collection.'
+    if (order.fulfillment_status === 'collected') return;
+    await updateFulfillment(
+      db,
+      orderId,
+      { expectedRevision: order.fulfillment_revision, status: 'collected' },
+      req.user
     );
-    await db.query(
-      'UPDATE orders SET pickup_collected_at=now(),updated_at=now() WHERE id=$1',
-      [orderId]
-    );
-    await recordOrderAction(db, req.user, orderId, 'pickup.collected');
   });
   res.json({ ok: true });
 });

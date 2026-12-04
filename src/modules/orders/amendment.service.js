@@ -5,6 +5,7 @@ import {
   quantityMilli,
 } from '../../shared/domain.js';
 import { assertActive, getOrder } from './orders.repository.js';
+import { assertFulfillmentEditable } from '../fulfillment/fulfillment-state.js';
 import { lockBills } from './bill.service.js';
 import { preserveTaxAdjustment } from './bill-math.js';
 import {
@@ -188,6 +189,7 @@ export async function amendOrderItems(db, orderId, input, user) {
     return getOrder(orderId, db);
   }
   assertActive(order);
+  assertFulfillmentEditable(order);
   if (
     new Date(order.updated_at).getTime() !== Date.parse(input.expectedUpdatedAt)
   ) {
@@ -283,7 +285,7 @@ export async function amendOrderItems(db, orderId, input, user) {
       "UPDATE kot_tickets k SET status='cancelled',updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m WHERE m.ticket_id=k.id AND m.order_item_id=ANY($1::uuid[])) AND NOT EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders o ON o.id=i.order_id WHERE m.ticket_id=k.id AND i.voided_at IS NULL AND o.status NOT IN ('cancelled','merged'))",
       [[...selected]]
     );
-  await syncOrderFromKots(db, orderId);
+  await syncOrderFromKots(db, orderId, user);
   const { enqueueKotRemoval, enqueueKotReplacement } =
     await import('../printing/printing.repository.js');
   if (removed.length && ticket)
