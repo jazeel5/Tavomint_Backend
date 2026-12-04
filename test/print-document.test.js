@@ -177,7 +177,7 @@ test('compact updated notice keeps explicit item actions and combines cancellati
   for (const fontSize of [12, 14, 16]) {
     const html = render('kot', {
       document,
-      config: { kot: { fontSize, showNotes: false } },
+      config: { kot: { fontSize, showNotes: false, showRemovedLabel: true } },
     });
     assert.match(html, /class="change-flag">UPDATED KOT<\/p>/);
     assert.doesNotMatch(html, /Removed items are crossed out/);
@@ -194,13 +194,13 @@ test('compact updated notice keeps explicit item actions and combines cancellati
   }
 });
 
-test('font choices scale receipt text and KOT item emphasis with a 14 px default', () => {
+test('font choices keep compact KOT and receipt item names at the selected body size', () => {
   for (const kind of ['kot', 'receipt']) {
     assert.match(render(kind), /body\{[^}]*font-size:14px/);
     for (const fontSize of [12, 14, 16]) {
       const html = render(kind, { config: { [kind]: { fontSize } } });
       assert.match(html, new RegExp(`body\\{[^}]*font-size:${fontSize}px`));
-      const itemSize = kind === 'kot' ? fontSize + 6 : fontSize;
+      const itemSize = fontSize;
       assert.match(html, new RegExp(`\\.item-name\\{font-size:${itemSize}px`));
     }
     const legacy = render(kind, { config: { [kind]: { fontSize: 18 } } });
@@ -208,10 +208,13 @@ test('font choices scale receipt text and KOT item emphasis with a 14 px default
   }
 });
 
-test('bold can be disabled independently for every KOT and receipt text element', () => {
+test('body and item bold can both be disabled independently for each profile', () => {
   for (const kind of ['kot', 'receipt']) {
     const other = kind === 'kot' ? 'receipt' : 'kot';
-    const config = { [kind]: { boldText: false }, [other]: { boldText: true } };
+    const config = {
+      [kind]: { boldText: false, itemBoldText: false },
+      [other]: { boldText: true },
+    };
     const normal = render(kind, { config });
     const weights = [...normal.matchAll(/font-weight:(\d+)/g)].map((m) => m[1]);
     assert.ok(weights.length > 10);
@@ -283,7 +286,14 @@ test('samples, reprints, cancelled items and cancelled bills have explicit label
   assert.match(render('receipt', { reprint: true }), /REPRINT/);
   const kot = samplePrintDocument('kot');
   kot.items[0].billStatus = 'cancelled';
-  assert.match(render('kot', { document: kot }), /CANCELLED: Chicken biryani/);
+  assert.match(
+    render('kot', {
+      document: kot,
+      config: { kot: { showRemovedLabel: true } },
+    }),
+    /class="removal-label">CANCELLED/
+  );
+  assert.match(render('kot', { document: kot }), /class="kot-item cancelled"/);
   const bill = samplePrintDocument('receipt');
   bill.status = 'cancelled';
   assert.match(render('receipt', { document: bill }), /class="flag">CANCELLED/);
@@ -306,7 +316,7 @@ test('removed KOT lines remain crossed out and cancellation context is independe
   doc.items[0].voidReason = 'Guest changed <meal>';
   const html = render('kot', {
     document: doc,
-    config: { kot: { showNotes: false } },
+    config: { kot: { showNotes: false, showRemovedLabel: true } },
   });
   assert.match(html, /UPDATED KOT/);
   assert.match(html, /REMOVED — DO NOT PREPARE/);
@@ -358,7 +368,7 @@ test('replacement KOT shows removed and new dishes together without cancelling t
         items: [document.items[1]],
         changeItems: document.items,
       },
-      config: { kot: { boldText } },
+      config: { kot: { boldText, showRemovedLabel: true } },
     });
     assert.match(html, /UPDATED KOT/);
     assert.match(html, /Changed by: Manager/);
@@ -379,7 +389,7 @@ test('replacement KOT shows removed and new dishes together without cancelling t
   }
   const hiddenStaff = render('kot', {
     document,
-    config: { kot: { showStaff: false } },
+    config: { kot: { showStaff: false, showRemovedLabel: true } },
   });
   assert.doesNotMatch(hiddenStaff, /Changed by:|Sent by:/);
   assert.match(hiddenStaff, /REMOVED — DO NOT PREPARE/);

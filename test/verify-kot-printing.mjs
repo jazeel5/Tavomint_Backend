@@ -131,8 +131,12 @@ export async function verifyKotPrinting({
       await admin.call('PUT', '/printing/settings', {
         ...originalSettings,
         autoPrintKot: true,
-        // Mandatory cancellation instructions must survive hidden ordinary notes.
-        kot: { ...originalSettings.kot, showNotes: false },
+        // Explicit removal labels remain independent of ordinary preparation notes.
+        kot: {
+          ...originalSettings.kot,
+          showNotes: false,
+          showRemovedLabel: true,
+        },
       });
       assert.equal((await machine('/claim', { instanceId })).job, null);
     });

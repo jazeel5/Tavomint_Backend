@@ -7,6 +7,7 @@ import { getOrders } from '../orders/orders.repository.js';
 import { getKots, insertKitchenTicket } from '../kitchen/kitchen.repository.js';
 import { parseStoredPrintConfig } from './print-config.js';
 import { renderPrintDocument } from './print-document.js';
+import { kotPaymentBillId } from './upi-qr.js';
 
 export const hashToken = (value) =>
   createHash('sha256').update(value).digest('hex');
@@ -78,6 +79,12 @@ export async function loadPrintSource(db, kind, sourceId) {
       [document.orderId]
     );
     Object.assign(document, rows[0]);
+    const billId = kotPaymentBillId(document);
+    // Resolve split/merged item ownership rather than the ticket's historical
+    // order_id. Preview and every queue path share this payment snapshot.
+    document.paymentOrder = billId
+      ? (await getOrders(db, { orderId: billId }))[0] || null
+      : null;
   }
   return document;
 }

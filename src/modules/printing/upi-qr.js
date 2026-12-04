@@ -8,6 +8,23 @@ export const PAYMENT_QR_PREVIEW =
 const QUIET_MODULES = 4;
 const PIXELS_PER_MODULE = 6;
 
+// KOT numbers and historical order ownership are not payment references.
+// Only one unambiguous current bill allocation may supply a kitchen QR.
+export function kotPaymentBillId(document) {
+  if (!document || document.removalNotice) return null;
+  const items = document.changeNotice ? document.changeItems : document.items;
+  if (!Array.isArray(items)) return null;
+  const live = items.filter(
+    (item) =>
+      !item.voidedAt &&
+      item.changeAction !== 'remove' &&
+      !['cancelled', 'merged'].includes(item.billStatus)
+  );
+  if (!live.length || live.some((item) => !item.billId)) return null;
+  const ids = [...new Set(live.map((item) => item.billId))];
+  return ids.length === 1 ? ids[0] : null;
+}
+
 // A printed request is informational. Only the normal authenticated payment or
 // account-receipt workflows can confirm a payment and update the bill.
 export function receiptAmountDue(document) {

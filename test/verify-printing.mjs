@@ -149,13 +149,17 @@ export async function verifyPrinting({
     );
     await admin.call('PUT', '/printing/settings', settings);
   });
-  await test('KOT and receipt bold settings save independently and drive server previews', async () => {
+  await test('KOT and receipt body and item bold settings save independently and drive server previews', async () => {
     for (const kotBold of [true, false]) {
       for (const receiptBold of [true, false]) {
         const selected = {
           ...settings,
-          kot: { ...settings.kot, boldText: kotBold },
-          receipt: { ...settings.receipt, boldText: receiptBold },
+          kot: { ...settings.kot, boldText: kotBold, itemBoldText: !kotBold },
+          receipt: {
+            ...settings.receipt,
+            boldText: receiptBold,
+            itemBoldText: !receiptBold,
+          },
         };
         assert.deepEqual(
           await admin.call('PUT', '/printing/settings', selected),
@@ -175,8 +179,18 @@ export async function verifyPrinting({
               `strong\\{font-weight:${selected[kind].boldText ? 800 : 400}\\}`
             )
           );
-          if (!selected[kind].boldText)
-            assert.doesNotMatch(html, /font-weight:[6-9]00/);
+          assert.match(
+            html,
+            new RegExp(
+              `\\.item-name\\{[^}]*font-weight:${selected[kind].itemBoldText ? 800 : 400}`
+            )
+          );
+          assert.match(
+            html,
+            new RegExp(
+              `body\\{[^}]*font-weight:${selected[kind].boldText ? 600 : 400}`
+            )
+          );
         }
       }
     }

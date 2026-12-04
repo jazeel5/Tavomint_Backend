@@ -256,6 +256,18 @@ export async function amendOrderItems(db, orderId, input, user) {
       [input.reason, user.id, user.name, removal.restoreStock, removal.itemId]
     );
   await consumeStock(db, orderId, prepared.quantities, user.id);
+  // Automatic KOT printing reads the updated bill balance for its payment QR.
+  await db.query(
+    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,updated_at=clock_timestamp() WHERE id=$6',
+    [
+      totals.subtotalCents,
+      totals.discountCents,
+      totals.taxCents,
+      totals.totalCents,
+      totals.taxAdjustmentCents,
+      orderId,
+    ]
+  );
   let ticket = null;
   if (prepared.items.length) {
     const itemIds = await insertItems(db, orderId, prepared.items);
@@ -271,17 +283,6 @@ export async function amendOrderItems(db, orderId, input, user) {
       "UPDATE kot_tickets k SET status='cancelled',updated_at=now() WHERE EXISTS(SELECT 1 FROM kot_items m WHERE m.ticket_id=k.id AND m.order_item_id=ANY($1::uuid[])) AND NOT EXISTS(SELECT 1 FROM kot_items m JOIN order_items i ON i.id=m.order_item_id JOIN orders o ON o.id=i.order_id WHERE m.ticket_id=k.id AND i.voided_at IS NULL AND o.status NOT IN ('cancelled','merged'))",
       [[...selected]]
     );
-  await db.query(
-    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,updated_at=clock_timestamp() WHERE id=$6',
-    [
-      totals.subtotalCents,
-      totals.discountCents,
-      totals.taxCents,
-      totals.totalCents,
-      totals.taxAdjustmentCents,
-      orderId,
-    ]
-  );
   await syncOrderFromKots(db, orderId);
   const { enqueueKotRemoval, enqueueKotReplacement } =
     await import('../printing/printing.repository.js');

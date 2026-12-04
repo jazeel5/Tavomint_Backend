@@ -1,7 +1,7 @@
 // One document renderer powers browser previews and the restaurant print agent.
 // Values are text, never templates; external images, scripts and network loads
 // are deliberately excluded from a print job.
-import { receiptPaymentQr } from './upi-qr.js';
+import { receiptPaymentQr, kotPaymentBillId } from './upi-qr.js';
 import { printVisibilityDefaults } from './print-config.js';
 
 export const escapePrintHtml = (value) =>
@@ -44,6 +44,8 @@ const defaults = {
   paperWidth: 80,
   fontSize: 14,
   boldText: true,
+  qrSizeMm: 30,
+  showPaymentQr: true,
   showLogo: true,
   showStaff: true,
   showCustomer: true,
@@ -121,7 +123,7 @@ export function renderPrintDocument({
   const kot = kind === 'kot';
   const profile = {
     ...defaults,
-    ...(kot ? { showCustomer: false, footer: '' } : {}),
+    ...(kot ? { showCustomer: false, showPaymentQr: false, footer: '' } : {}),
     ...config[kind],
   };
   // Keep style interpolation numeric even when invoked outside a validated API.
@@ -133,15 +135,19 @@ export function renderPrintDocument({
     : profile.fontSize === 18
       ? 16
       : 14;
-  // Standard 14 px keeps the familiar 20 px kitchen item emphasis. Compact
-  // and Large each move it by 2 px, instead of sharing a fixed minimum size.
-  const itemSize = kot ? fontSize + 6 : fontSize;
-  // Missing settings retain the existing thermal emphasis. Switching bold off
-  // uses normal weight for every printed element, including semantic <strong>.
+  const itemSize = fontSize;
+  // Item names have their own emphasis without enlarging kitchen rows.
   const bold = profile.boldText !== false;
   const bodyWeight = bold ? 600 : 400;
   const strongWeight = bold ? 800 : 400;
   const noteWeight = bold ? 700 : 400;
+  const itemWeight = (profile.itemBoldText ?? (kot || bold)) ? 800 : 400;
+  const qrSizeMm =
+    Number.isInteger(profile.qrSizeMm) &&
+    profile.qrSizeMm >= 25 &&
+    profile.qrSizeMm <= 50
+      ? profile.qrSizeMm
+      : 30;
   const issuer = (!kot && doc.invoiceIssuer) || settings;
   const esc = escapePrintHtml;
   const logo = profile.showLogo && safeLogo(config.logoDataUrl);
@@ -151,8 +157,10 @@ export function renderPrintDocument({
       : '';
   const pair = (label, value, className = '') =>
     `<div class="pair ${className}"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
-  const note = (text) =>
-    profile.showNotes && text ? paragraph(`Note: ${text}`, 'note') : '';
+  const note = (text, field = 'showItemNotes') =>
+    profile.showNotes && profile[field] && text
+      ? paragraph(`Note: ${text}`, 'note')
+      : '';
   const detail = (text, className = '') =>
     text
       ? `<span${className ? ` class="${className}"` : ''}>${esc(text)}</span>`
@@ -189,14 +197,18 @@ export function renderPrintDocument({
         const cancelled = removed || item.billStatus === 'cancelled';
         const actionLabel = !profile.showItemChangeLabels
           ? ''
-          : cancelled
+          : cancelled && profile.showRemovedLabel
             ? paragraph(
                 removed ? 'REMOVED — DO NOT PREPARE' : 'CANCELLED',
                 'removal-label'
               )
-            : item.changeAction === 'add'
+            : !cancelled &&
+                item.changeAction === 'add' &&
+                profile.showAddedLabel
               ? paragraph('NEW — PREPARE', 'addition-label')
-              : item.changeAction === 'prepare'
+              : !cancelled &&
+                  item.changeAction === 'prepare' &&
+                  profile.showPrepareLabel
                 ? paragraph('PREPARE', 'addition-label')
                 : '';
         const context = row(
@@ -208,6 +220,7 @@ export function renderPrintDocument({
                   'removal-reason'
                 )
               : profile.showNotes &&
+                profile.showItemNotes &&
                 detail(item.notes ? `Note: ${item.notes}` : '', 'note'),
             profile.showPreviousKot &&
               item.originalKotNumber &&
@@ -219,9 +232,34 @@ export function renderPrintDocument({
           ],
           'item-context'
         );
-        return `<div class="kot-item${cancelled ? ' cancelled' : ''}">${actionLabel ? `<div class="item-action">${actionLabel}</div>` : ''}<div class="item-description"><strong class="item-name">${profile.showItemChangeLabels && !removed && cancelled ? 'CANCELLED: ' : ''}${esc(item.name)}</strong>${context}</div><strong class="qty">${esc(item.quantity)}</strong></div>`;
+        const name = profile.showItemNames
+          ? `<strong class="item-name">${esc(item.name)}</strong>`
+          : '';
+        const description =
+          name || context
+            ? `<div class="item-description">${name}${context}</div>`
+            : '';
+        const quantity = profile.showQuantities
+          ? `<strong class="qty">${esc(item.quantity)}</strong>`
+          : '';
+        return actionLabel || description || quantity
+          ? `<div class="kot-item${cancelled ? ' cancelled' : ''}${!profile.showQuantities ? ' no-quantity' : ''}">${actionLabel ? `<div class="item-action">${actionLabel}</div>` : ''}${description}${quantity}</div>`
+          : '';
       }
-      return `<div class="bill-item"><strong class="item-name">${esc(item.name)}</strong><div class="pair"><span>${esc(item.quantity)} × ${esc(money(item.unitPriceCents))}</span><strong>${esc(money(item.totalCents))}</strong></div>${note(item.notes)}</div>`;
+      const name = profile.showItemNames
+        ? `<strong class="item-name">${esc(item.name)}</strong>`
+        : '';
+      const quantityPrice = [
+        profile.showQuantities ? esc(item.quantity) : '',
+        profile.showItemPrices ? esc(money(item.unitPriceCents)) : '',
+      ]
+        .filter(Boolean)
+        .join(' × ');
+      const amounts = quantityPrice
+        ? `<div class="pair"><span>${quantityPrice}</span>${profile.showItemPrices ? `<strong>${esc(money(item.totalCents))}</strong>` : ''}</div>`
+        : '';
+      const content = name + amounts + note(item.notes);
+      return content ? `<div class="bill-item">${content}</div>` : '';
     })
     .join('');
   const status =
@@ -240,7 +278,7 @@ export function renderPrintDocument({
     ],
     'document-heading'
   );
-  const headerContent = `${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}${profile.showRestaurantName ? `<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>` : ''}${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && profile.showChangeNotice && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && profile.showChangeNotice && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}`;
+  const headerContent = `${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}${profile.showRestaurantName ? `<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>` : ''}${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && profile.showGstNumber && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && profile.showChangeNotice && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && profile.showChangeNotice && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}`;
   const header = headerContent ? `<header>${headerContent}</header>` : '';
   const serviceRow = row(
     [
@@ -296,6 +334,7 @@ export function renderPrintDocument({
             doc.customerPhone &&
             detail(`${kot ? 'Phone: ' : ''}${doc.customerPhone}`),
           profile.showCustomerPhone &&
+            profile.showCustomerAlternatePhone &&
             doc.customerAlternatePhone &&
             detail(`Second phone: ${doc.customerAlternatePhone}`),
         ],
@@ -313,22 +352,45 @@ export function renderPrintDocument({
   const customer = customerDetails
     ? `<section class="customer-details" aria-label="Customer details">${customerDetails}</section>`
     : '';
-  const itemHeading = kot
-    ? '<div class="kot-items-heading"><span>Item</span><span class="quantity-heading">Qty.</span></div>'
+  const itemHeading =
+    kot &&
+    profile.showItemHeadings &&
+    (profile.showItemNames || profile.showQuantities)
+      ? `<div class="kot-items-heading${!profile.showQuantities ? ' no-quantity' : ''}">${profile.showItemNames ? '<span>Item</span>' : ''}${profile.showQuantities ? '<span class="quantity-heading">Qty.</span>' : ''}</div>`
+      : '';
+  const totalsContent = !kot
+    ? `${profile.showSubtotal ? pair('Subtotal', money(doc.subtotalCents)) : ''}${profile.showDiscount && Number(doc.discountCents) > 0 ? pair('Discount', '−' + money(doc.discountCents)) : ''}${profile.showTax ? pair('Tax', money(doc.taxCents)) : ''}${profile.showTotal ? pair('TOTAL', money(doc.totalCents), 'grand-total') : ''}${profile.showCoupon && doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}`
     : '';
-  const totals = kot
-    ? ''
-    : `<section class="totals">${pair('Subtotal', money(doc.subtotalCents))}${Number(doc.discountCents) > 0 ? pair('Discount', '−' + money(doc.discountCents)) : ''}${pair('Tax', money(doc.taxCents))}${pair('TOTAL', money(doc.totalCents), 'grand-total')}${doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}</section><section class="payment">${paragraph(human(doc.paymentStatus).toUpperCase(), 'payment-status')}${(doc.payments || []).map((p) => pair(human(p.method), money(p.amountCents))).join('')}${doc.accountBill ? pair('Collected', money(doc.accountBill.collectedCents)) + pair('Balance due', money(doc.accountBill.outstandingCents)) + paragraph(doc.accountBill.dueOn ? `Due: ${doc.accountBill.dueOn}` : '') : ''}</section>`;
-  const paymentQr = !kot && receiptPaymentQr(doc, config.paymentQr, { sample });
+  const paymentContent = !kot
+    ? `${profile.showPaymentStatus ? paragraph(human(doc.paymentStatus).toUpperCase(), 'payment-status') : ''}${
+        profile.showPaymentDetails
+          ? (doc.payments || [])
+              .filter((p) => !p.voided && !p.voidedAt)
+              .map((p) => pair(human(p.method), money(p.amountCents)))
+              .join('')
+          : ''
+      }${profile.showAccountBalance && doc.accountBill ? pair('Collected', money(doc.accountBill.collectedCents)) + pair('Balance due', money(doc.accountBill.outstandingCents)) + paragraph(doc.accountBill.dueOn ? `Due: ${doc.accountBill.dueOn}` : '') : ''}`
+    : '';
+  const totals = `${totalsContent ? `<section class="totals">${totalsContent}</section>` : ''}${paymentContent ? `<section class="payment">${paymentContent}</section>` : ''}`;
+  const paymentDocument = kot
+    ? sample
+      ? doc
+      : kotPaymentBillId(doc) === doc.paymentOrder?.id
+        ? doc.paymentOrder
+        : null
+    : doc;
+  const paymentQr =
+    profile.showPaymentQr &&
+    receiptPaymentQr(paymentDocument, config.paymentQr, { sample });
   const qrSection = paymentQr
-    ? `<section class="payment-qr" aria-label="UPI payment QR">${paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title')}${paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`Amount due: ${money(paymentQr.amountCents)}`)}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${paragraph(paymentQr.payeeName, 'payment-qr-recipient')}${paragraph(paymentQr.upiId, 'payment-qr-upi')}</section>`
+    ? `<section class="payment-qr" aria-label="UPI payment QR">${paymentQr.sample || profile.showQrHeading ? paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title') : ''}${profile.showQrAmount ? (paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`${kot ? `Bill #${paymentDocument.number} · ` : ''}Amount due: ${money(paymentQr.amountCents)}`)) : ''}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${profile.showQrPayee ? paragraph(paymentQr.payeeName, 'payment-qr-recipient') : ''}${profile.showQrUpiId ? paragraph(paymentQr.upiId, 'payment-qr-upi') : ''}</section>`
     : '';
   const legacy =
     !kot &&
     !doc.invoiceIssuer &&
     (doc.status === 'completed' ||
       ['paid', 'refunded'].includes(doc.paymentStatus));
-  const footer = `${note(doc.notes)}${profile.showCancellationReason ? paragraph(doc.cancellationReason ? `Cancellation: ${doc.cancellationReason}` : '', 'note') + paragraph(doc.refundReason ? `Refund: ${doc.refundReason}` : '', 'note') : ''}${legacy ? paragraph('Legacy bill: current restaurant details are shown.', 'legacy') : ''}${profile.footer ? `<footer>${esc(profile.footer)}</footer>` : ''}`;
+  const footer = `${note(doc.notes, 'showOrderNotes')}${profile.showCancellationReason ? paragraph(doc.cancellationReason ? `Cancellation: ${doc.cancellationReason}` : '', 'note') + paragraph(doc.refundReason ? `Refund: ${doc.refundReason}` : '', 'note') : ''}${legacy && profile.showFooter ? paragraph('Legacy bill: current restaurant details are shown.', 'legacy') : ''}${profile.showFooter && profile.footer ? `<footer>${esc(profile.footer)}</footer>` : ''}`;
   const title = `${kot ? 'KOT' : 'Bill'}${profile.showDocumentNumber ? ` ${doc.number}` : ''}${profile.showRestaurantName ? ` · ${issuer.restaurantName || 'Restaurant'}` : ''}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${esc(title)}</title><style>
 *{box-sizing:border-box}
@@ -351,12 +413,13 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 .pair>strong{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .items{padding:0;border-bottom:2px solid #000}
 .kot-item,.kot-items-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(8mm,max-content);column-gap:2mm;align-items:start}
+.kot-item.no-quantity,.kot-items-heading.no-quantity{grid-template-columns:minmax(0,1fr)}
 .kot-item{padding:0.8mm 0;break-inside:avoid}
 .kot-items-heading{padding-top:0.5mm;break-after:avoid}
-.quantity-heading,.qty{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.quantity-heading,.qty{grid-column:2;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .qty{font-size:${itemSize}px;font-weight:${strongWeight};line-height:1.25}
 .item-action{grid-column:1/-1}
-.item-name{font-size:${itemSize}px;font-weight:${strongWeight};line-height:1.25;display:block}
+.item-name{font-size:${itemSize}px;font-weight:${itemWeight};line-height:1.25;display:block}
 .item-description{min-width:0}
 .note{font-size:${fontSize}px;font-weight:${noteWeight};margin-top:0.35mm;white-space:pre-wrap}
 .item-context{justify-content:flex-start;margin-top:0.35mm}
@@ -368,7 +431,7 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 .totals,.payment{padding:0.65mm 0;border-bottom:2px solid #000}
 .payment-qr{text-align:center;padding:1mm 0;border-bottom:2px solid #000;break-inside:avoid}
 .payment-qr-title,.payment-qr-recipient{font-weight:${strongWeight}}
-.payment-qr-image{display:block;width:${paperWidth === 58 ? 46 : 52}mm;height:${paperWidth === 58 ? 46 : 52}mm;max-width:100%;object-fit:contain;image-rendering:pixelated;margin:0 auto;background:#fff}
+.payment-qr-image{display:block;width:${qrSizeMm}mm;height:${qrSizeMm}mm;max-width:100%;object-fit:contain;image-rendering:pixelated;margin:0 auto;background:#fff}
 .payment-qr-upi{overflow-wrap:anywhere}
 .grand-total{font-size:${fontSize + 4}px;font-weight:${strongWeight};padding-top:0.65mm;border-top:2px solid #000}
 .payment-status,.flag,.change-flag{font-weight:${strongWeight}}
@@ -381,5 +444,5 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 footer{text-align:center;white-space:pre-wrap;padding-top:0.75mm;font-size:${fontSize}px;font-weight:${bodyWeight}}
 strong{font-weight:${strongWeight}}
 @media print{@page{size:portrait;margin:0 ${margin}mm}html,body{display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible}#print-document{margin:0;width:${width}mm;max-width:100%;height:auto;max-height:none;overflow:visible}}
-</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}<section class="items">${itemHeading}${items}</section>${totals}${qrSection}${footer}</main></body></html>`;
+</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}${itemHeading || items ? `<section class="items">${itemHeading}${items}</section>` : ''}${totals}${qrSection}${footer}</main></body></html>`;
 }

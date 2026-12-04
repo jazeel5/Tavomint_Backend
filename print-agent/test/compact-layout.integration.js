@@ -86,6 +86,32 @@ const fixtures = [
     },
   },
   {
+    key: 'kot-qr-large',
+    kind: 'kot',
+    qrSizeMm: 50,
+    document: {
+      ...kot,
+      items: kot.items.map((item) => ({ ...item, billId: 'current-bill' })),
+      paymentOrder: { ...receipt, id: 'current-bill' },
+    },
+    paymentQr: {
+      enabled: true,
+      upiId: 'print-layout-test@bank',
+      payeeName: 'The Good Plate',
+    },
+  },
+  {
+    key: 'receipt-qr-small',
+    kind: 'receipt',
+    qrSizeMm: 25,
+    document: receipt,
+    paymentQr: {
+      enabled: true,
+      upiId: 'print-layout-test@bank',
+      payeeName: 'The Good Plate',
+    },
+  },
+  {
     key: 'long-kot',
     kind: 'kot',
     document: {
@@ -146,7 +172,14 @@ const cases = fixtures.flatMap((fixture) =>
         ...fixture,
         settings,
         config: {
-          [fixture.kind]: { paperWidth, fontSize, showCustomer: true },
+          [fixture.kind]: {
+            paperWidth,
+            fontSize,
+            showCustomer: true,
+            showRemovedLabel: true,
+            showPaymentQr: !!fixture.paymentQr,
+            qrSizeMm: fixture.qrSizeMm ?? 30,
+          },
           paymentQr: fixture.paymentQr,
         },
       }),
@@ -216,6 +249,8 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
                 qtyRight: qty.right,
                 font: getComputedStyle(item.querySelector('.item-name'))
                   .fontSize,
+                weight: getComputedStyle(item.querySelector('.item-name'))
+                  .fontWeight,
               };
             }
           );
@@ -251,7 +286,8 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
         );
         assert.equal(geometry.bodyFont, `${fixture.fontSize}px`);
         for (const item of geometry.items) {
-          assert.equal(item.font, `${fixture.fontSize + 6}px`);
+          assert.equal(item.font, `${fixture.fontSize}px`);
+          assert.equal(item.weight, '800');
           assert.ok(
             item.nameRight <= item.qtyLeft + 1,
             fixture.key + ': item overlaps quantity'
@@ -283,8 +319,7 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
           assert.ok(Math.abs(geometry.qr.width - geometry.qr.height) < 0.1);
           assert.ok(
             Math.abs(
-              geometry.qr.width -
-                ((fixture.paperWidth === 58 ? 46 : 52) * 96) / 25.4
+              geometry.qr.width - ((fixture.qrSizeMm ?? 30) * 96) / 25.4
             ) < 0.2
           );
           assert.ok(geometry.text.includes(fixture.paymentQr.upiId));
@@ -333,6 +368,71 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
       console.table(measured);
     } finally {
       await renderer.close();
+      await browser.close();
+    }
+  });
+  test('hidden kitchen item fields collapse safely while visible quantities remain right aligned', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(process.env.TEST_CHROME_CHANNEL === 'chrome'
+        ? { channel: 'chrome' }
+        : {}),
+    });
+    try {
+      for (const paperWidth of [58, 80]) {
+        for (const fontSize of [12, 14, 16]) {
+          for (const [showItemNames, showQuantities] of [
+            [false, true],
+            [true, false],
+            [false, false],
+          ]) {
+            const page = await browser.newPage({
+              viewport: {
+                width: Math.ceil(((paperWidth === 58 ? 52.5 : 72) * 96) / 25.4),
+                height: 800,
+              },
+            });
+            await page.route('**/*', (route) => route.abort());
+            await page.setContent(
+              renderPrintDocument({
+                kind: 'kot',
+                document: kot,
+                settings,
+                config: {
+                  kot: {
+                    paperWidth,
+                    fontSize,
+                    showItemNames,
+                    showQuantities,
+                    showItemNotes: false,
+                  },
+                },
+              })
+            );
+            const layout = await page.evaluate(() => {
+              const root = document.querySelector('#print-document');
+              const edge = root.getBoundingClientRect().right;
+              return {
+                hasItems: !!root.querySelector('section.items'),
+                hasNames: !!root.querySelector('.item-name'),
+                quantityEdges: [
+                  ...root.querySelectorAll('.qty,.quantity-heading'),
+                ].map((node) => edge - node.getBoundingClientRect().right),
+                overflow: root.scrollWidth - root.clientWidth,
+              };
+            });
+            assert.equal(layout.hasItems, showItemNames || showQuantities);
+            assert.equal(layout.hasNames, showItemNames);
+            assert.equal(layout.quantityEdges.length > 0, showQuantities);
+            assert.ok(
+              layout.quantityEdges.every((distance) => Math.abs(distance) < 1)
+            );
+            assert.ok(layout.overflow <= 1);
+            await page.close();
+          }
+        }
+      }
+    } finally {
       await browser.close();
     }
   });

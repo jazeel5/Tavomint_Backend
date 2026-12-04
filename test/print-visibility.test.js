@@ -337,7 +337,7 @@ test('change notices, item action labels, reasons and references are independent
       { name: 'Pending meal', quantity: 2, changeAction: 'prepare' },
     ],
   };
-  const shown = printed(render('kot', {}, document));
+  const shown = printed(render('kot', { showRemovedLabel: true }, document));
   const cases = [
     ['showChangeNotice', /UPDATED KOT/, /REMOVED — DO NOT PREPARE/],
     [
@@ -351,7 +351,9 @@ test('change notices, item action labels, reasons and references are independent
   ];
   for (const [key, target, retained] of cases) {
     assert.match(shown, target);
-    const hidden = printed(render('kot', { [key]: false }, document));
+    const hidden = printed(
+      render('kot', { showRemovedLabel: true, [key]: false }, document)
+    );
     assert.doesNotMatch(hidden, target, key);
     assert.match(hidden, retained);
     assert.match(hidden, /class="kot-item cancelled"/);
@@ -377,8 +379,8 @@ test('hiding item cancellation labels retains cancelled line strikeout and quant
     ...fixture('kot'),
     items: [{ ...fixture('kot').items[0], billStatus: 'cancelled' }],
   };
-  const shown = printed(render('kot', {}, document));
-  assert.match(shown, /CANCELLED: Visibility meal/);
+  const shown = printed(render('kot', { showRemovedLabel: true }, document));
+  assert.match(shown, /class="removal-label">CANCELLED/);
   const hidden = render('kot', { showItemChangeLabels: false }, document);
   assert.doesNotMatch(printed(hidden), /CANCELLED/);
   assert.match(printed(hidden), /class="kot-item cancelled"/);

@@ -45,8 +45,7 @@ export function validLogo(value) {
   return false;
 }
 
-// Additive switches default on so stored profiles and older clients retain
-// their previous layout until an administrator explicitly hides a detail.
+// Preserve each switch's actual default when older clients omit new controls.
 export const printVisibilityDefaults = Object.freeze({
   showRestaurantName: true,
   showDocumentNumber: true,
@@ -65,11 +64,35 @@ export const printVisibilityDefaults = Object.freeze({
   showCancellationReason: true,
   showPreviousKot: true,
   showBillReference: true,
+  showRemovedLabel: false,
+  showAddedLabel: true,
+  showPrepareLabel: true,
+  showItemHeadings: true,
+  showItemNames: true,
+  showQuantities: true,
+  showItemPrices: true,
+  showSubtotal: true,
+  showDiscount: true,
+  showTax: true,
+  showTotal: true,
+  showCoupon: true,
+  showPaymentStatus: true,
+  showPaymentDetails: true,
+  showAccountBalance: true,
+  showGstNumber: true,
+  showOrderNotes: true,
+  showItemNotes: true,
+  showCustomerAlternatePhone: true,
+  showFooter: true,
+  showQrHeading: true,
+  showQrAmount: true,
+  showQrPayee: true,
+  showQrUpiId: true,
 });
 const visibilityFields = Object.fromEntries(
-  Object.keys(printVisibilityDefaults).map((key) => [
+  Object.entries(printVisibilityDefaults).map(([key, value]) => [
     key,
-    z.boolean().default(true),
+    z.boolean().default(value),
   ])
 );
 
@@ -79,6 +102,8 @@ const profile = z
     fontSize: z.union([z.literal(12), z.literal(14), z.literal(16)]),
     // Older saved settings and clients used bold text without a separate switch.
     boldText: z.boolean().default(true),
+    itemBoldText: z.boolean().optional(),
+    qrSizeMm: z.number().int().min(25).max(50).default(30),
     showLogo: z.boolean(),
     showStaff: z.boolean(),
     showCustomer: z.boolean(),
@@ -134,10 +159,21 @@ export const printConfigSchema = z
       ),
     autoPrintKot: z.boolean(),
     paymentQr: paymentQrSchema.default(defaultPaymentQr),
-    kot: profile,
+    kot: profile.extend({
+      showPaymentQr: z.boolean().default(false),
+      itemBoldText: z.boolean().default(true),
+    }),
     receipt: profile
-      .extend({ showAddress: z.boolean(), showPhone: z.boolean() })
-      .strict(),
+      .extend({
+        showAddress: z.boolean(),
+        showPhone: z.boolean(),
+        showPaymentQr: z.boolean().default(true),
+      })
+      .strict()
+      .transform((value) => ({
+        ...value,
+        itemBoldText: value.itemBoldText ?? value.boldText,
+      })),
   })
   .strict();
 
@@ -147,20 +183,30 @@ export const printConfigSchema = z
 export function mergePrintConfigUpdate(input, stored) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     return printConfigSchema.parse(input);
-  const mergeProfile = (incoming, previous) => {
+  const mergeProfile = (incoming, previous, kind) => {
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming))
       return incoming;
+    const defaults = {
+      ...printVisibilityDefaults,
+      boldText: true,
+      showPaymentQr: kind === 'receipt',
+      qrSizeMm: 30,
+      itemBoldText:
+        kind === 'kot'
+          ? true
+          : (previous?.boldText ?? incoming.boldText ?? true),
+    };
     const preserved = Object.fromEntries(
-      ['boldText', ...Object.keys(printVisibilityDefaults)]
-        .filter((key) => !Object.hasOwn(incoming, key))
-        .map((key) => [key, previous?.[key] ?? true])
+      Object.entries(defaults)
+        .filter(([key]) => !Object.hasOwn(incoming, key))
+        .map(([key, fallback]) => [key, previous?.[key] ?? fallback])
     );
     return { ...preserved, ...incoming };
   };
   return printConfigSchema.parse({
     ...input,
-    kot: mergeProfile(input.kot, stored?.kot),
-    receipt: mergeProfile(input.receipt, stored?.receipt),
+    kot: mergeProfile(input.kot, stored?.kot, 'kot'),
+    receipt: mergeProfile(input.receipt, stored?.receipt, 'receipt'),
     paymentQr: Object.hasOwn(input, 'paymentQr')
       ? input.paymentQr
       : (stored?.paymentQr ?? defaultPaymentQr),

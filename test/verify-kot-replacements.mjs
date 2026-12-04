@@ -119,7 +119,7 @@ export async function verifyKotReplacements({
     await admin.call('PUT', '/printing/settings', {
       ...config,
       autoPrintKot: true,
-      kot: { ...config.kot, showNotes: true },
+      kot: { ...config.kot, showNotes: true, showRemovedLabel: true },
     });
     await test('Replacing an already printed item creates one combined change KOT, preserves the original and reprints the same context', async () => {
       const order = await newOrder();

@@ -68,8 +68,17 @@ change labels and previous KOT/split-bill references. Removed items remain
 crossed out even when labels are hidden. Sample, reprint and bill status markers
 remain visible. Preview a layout before selecting **Save print settings**.
 
+Item names, quantities, notes and footer text have separate switches. Receipts
+also have controls for item prices, subtotal, discount, tax, total, coupon,
+payment details and account balances. The **Show item change labels** master
+controls the separate removed, new and prepare labels. **Show REMOVED — DO NOT
+PREPARE** defaults off; strikeouts remain visible. Hide the Updated KOT/removal
+heading separately with its notice switch.
+
 These switches need no new migration or Print Agent update. Missing switches in
-older saved settings default on. Older clients preserve stored switch values
+older saved settings default on except the removed-item label. KOT payment QR
+defaults off, while receipt payment QR defaults on under the global UPI switch.
+Older clients preserve stored switch values
 when they omit them from a save. New jobs use the saved choices; queued jobs and
 their copies preserve the original approved layout.
 
@@ -82,9 +91,12 @@ their copies preserve the original approved layout.
    An administrator can remove the logo or hide it independently on either copy.
 3. Keep both paper profiles at **80 mm**. Both default to **Standard — 14 px**.
    The other choices are **Compact — 12 px** and **Large — 16 px**. Each has
-   separate text size, **Bold text**, visible fields and footer settings. Clear
-   **Bold text** for normal-weight printing, independently for the KOT and bill.
-   Preview before saving. Existing profiles keep bold enabled until changed.
+   separate text size, **Bold text**, **Bold item names**, visible fields and
+   footer settings. Item names use the selected size without an extra KOT size
+   increase. Clear **Bold text** for normal-weight surrounding text; clear
+   **Bold item names** as well to make every item name normal weight. KOT item
+   names default bold, while older receipt profiles inherit their body bold
+   choice. Preview before saving.
    Existing saved 14/16 px selections are retained; older 18 px settings are
    read as 16 px. Choose Standard and save if you want to change a saved profile.
 4. Save print settings. New jobs use them. Existing queued jobs keep the layout
@@ -111,23 +123,31 @@ the item name and printed on the KOT, for example **Alfahm Mandi (Qtr)**. If an
 older saved order has no size, use **Choose size & extras** on that line before
 sending it. Existing KOTs keep their original order snapshot.
 
-### UPI payment QR on bills
+### UPI payment QR on bills and KOTs
 
-In **Settings → Receipts & kitchen printing → UPI payment QR on bills**, enter
-the restaurant's real **UPI ID** and **Payee name**, enable **Show payment QR on
-unpaid bills**, then **Save print settings**. The example values in the fields
-are placeholders, not configured recipients. QR printing starts disabled.
+In **Settings → Receipts & kitchen printing → Restaurant UPI payment details**,
+enter the restaurant's real **UPI ID** and **Payee name**, enable **Enable UPI
+payment QR**, then **Save print settings**. The example values in the fields are
+placeholders, not configured recipients. The global QR switch starts disabled.
+Within each profile, use **Show payment QR on KOT** or **Show payment QR on bill**
+independently. Each has its own **QR size**, from 25 to 50 mm (default 30 mm),
+and controls for the heading, amount, payee name and UPI ID below the code.
 
 Customers can scan an unpaid bill with Google Pay, PhonePe, BHIM or another UPI
 app. The code includes the bill's remaining amount and recipient, generated as
 an embedded PNG for both browser and restaurant-agent printing. It also handles
-the remaining balance on customer credit bills. Paid, cancelled, refunded and
-zero-balance bills, and all KOTs, omit the QR. Sample previews contain a
+the remaining balance on customer credit bills. A KOT requests its linked bill's
+full remaining amount, including items from other kitchens; it never uses the
+KOT number or kitchen subtotal as the payment reference. Tickets split across
+multiple current bills and removal-only notices omit the QR. A ticket whose
+items were merged into one bill uses that bill. Paid, cancelled, refunded,
+merged-source and zero-balance bills omit the QR. Sample previews contain a
 **SAMPLE — NOT FOR PAYMENT** QR that cannot initiate payment.
 
 Confirm the received payment in your payment app before recording it in
 Tavomint. A scan alone never marks a bill paid. Changes apply to newly requested
-prints; queued jobs retain their original payment details. No database migration,
+prints; queued jobs and their copies retain the payment amount and recipient
+captured when queued. Request a new current document after a bill changes. No database migration,
 new Vercel environment variable, or Windows agent reinstall is needed for this
 feature. Deploy the backend before the matching frontend.
 
@@ -248,7 +268,7 @@ removal, add any replacement dishes, and enter a removal reason before saving.
 The save is atomic: the bill, ingredient allocation, audit history and print
 queue change together. Save a removal and its replacement in the same change:
 each affected kitchen receives one updated KOT with its removed dish crossed out
-and its new dish marked **NEW — PREPARE**. For example, replacing Chicken fry
+and its new dish marked **NEW — PREPARE** when that label is enabled. For example, replacing Chicken fry
 with Chicken tikka fry in the food kitchen produces one update showing both.
 The original KOT remains in the history. Bills contain only the active dishes.
 
@@ -265,11 +285,11 @@ With automatic KOT printing enabled:
 
 - A replacement creates one change ticket per affected kitchen. If its original
   KOT was still waiting to print, the new ticket also preserves any remaining
-  dishes that have not been sent, marked **PREPARE**.
+  dishes that have not been sent, marked **PREPARE** when that label is enabled.
 - If printing already started or a copy was sent, already-sent remaining dishes
   are not sent again as new kitchen work. The update contains the removed lines
   and new additions for that kitchen. A removal-only notice is clearly marked
-  **REMOVAL NOTICE — DO NOT PREPARE**.
+  **REMOVAL NOTICE — DO NOT PREPARE** when the change-notice heading is enabled.
 - Pending bills with old item totals are cancelled. Open the current receipt to
   request a new copy. Old item snapshots cannot be retried after an amendment.
 - Removal notices remain printable even when their entire batch was removed.
@@ -297,17 +317,21 @@ a lost cloud acknowledgement and checks that other kitchens' dishes are excluded
 It never connects to the restaurant printer IPs. Windows installation and actual
 paper output still require the two test prints in step 4.
 
-
 ### Compact receipt layout
 
 New print documents share rows for customer name/phone and order/date/time when
 space permits. Long fields wrap without being cut off on either 58 or 80 mm
-paper. Restaurant headings, logos and section spacing are compact; the selected
-12/14/16 px body size and bold preference still apply. Updated KOTs retain clear
-removal/new-item labels and strikeouts. Payment QR dimensions and quiet zones
-remain unchanged. Previously queued jobs retain their original HTML. No Print
+paper. Restaurant headings, logos and section spacing are compact. Body and item
+names both use the selected 12/14/16 px size, with independent bold choices.
+Updated KOT action labels are configurable; removed names and quantities retain
+strikeouts. Hidden quantities let names use the full width, and quantities remain
+right-aligned when names are hidden. Payment QR size is configurable per profile;
+the four-module white quiet zone is preserved. Previously queued jobs retain
+their original HTML. No Print
 Agent reinstall is required for template-only changes.
 
 Optional renderer regression check (requires print-agent dependencies and its
 installed Chromium, or set TEST_CHROME_CHANNEL=chrome for local Chrome):
 `node --test print-agent/test/compact-layout.integration.js`.
+This checks 48 document combinations across 58/80 mm paper and all three font
+sizes, including 25 mm receipt and 50 mm KOT QRs, plus 18 hidden-item-field layouts.

@@ -281,12 +281,7 @@ test('generated PNG preserves the QR matrix, solid black modules and the complet
       document: bill(),
       config: { paymentQr: recipient, receipt: { paperWidth } },
     });
-    assert.match(
-      html,
-      new RegExp(
-        `payment-qr-image\\{[^}]*width:${paperWidth === 58 ? 46 : 52}mm`
-      )
-    );
+    assert.match(html, new RegExp(`payment-qr-image\\{[^}]*width:30mm`));
     assert.match(html, /break-inside:avoid/);
     assert.match(html, /image-rendering:pixelated/);
   }

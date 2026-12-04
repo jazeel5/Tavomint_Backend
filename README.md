@@ -136,4 +136,25 @@ customers and order snapshots without changing existing emails or old print jobs
 
 Both phone numbers are searchable and new orders copy `customerAlternatePhone`
 alongside `customerPhone`. KOT and receipt phone visibility controls both numbers.
+The secondary number can also be hidden separately under that phone switch.
 The Print Agent requires no update for this change.
+
+## Compact print controls and payment QR
+
+KOT and receipt item names use the selected 12/14/16 px size. `itemBoldText`
+controls their bold weight independently of the surrounding `boldText`; KOT
+items default bold, and older receipt profiles inherit the body choice.
+Visibility switches cover individual details, item fields, notes, financial
+lines and QR captions. `showRemovedLabel` defaults false while strikeouts remain.
+Sample/reprint and overall cancelled/refunded/merged status markers remain visible.
+
+Each profile has `showPaymentQr` (KOT false, receipt true) and `qrSizeMm`
+(integer 25–50, default 30). The global `paymentQr` recipient and enabled switch
+are still required and start empty/disabled. A KOT uses the current linked bill's
+remaining balance and identity, including credit receipts and other kitchens;
+mixed-bill split tickets and removal-only notices omit the QR. Scanning never
+records a payment. Queued HTML, amounts and recipients remain frozen.
+
+Older clients preserve omitted newer switches and QR settings when saving.
+These template/settings changes need no migration or Print Agent upgrade. See
+[printing setup](PRINTING.md) for the UI controls and verification commands.

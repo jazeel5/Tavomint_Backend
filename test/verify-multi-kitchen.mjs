@@ -197,6 +197,7 @@ export async function verifyMultiKitchen({
       await admin.call('PUT', '/printing/settings', {
         ...originalConfig,
         autoPrintKot: true,
+        kot: { ...originalConfig.kot, showRemovedLabel: true },
       });
     });
 

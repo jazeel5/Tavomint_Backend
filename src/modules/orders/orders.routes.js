@@ -381,12 +381,13 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
       order.tax_adjustment_cents
     );
     await consumeStock(db, orderId, quantities, req.user.id);
-    const itemIds = await insertItems(db, orderId, items),
-      ticket = await createKot(db, order, itemIds, req.user);
+    const itemIds = await insertItems(db, orderId, items);
+    // Automatic KOT printing reads the updated bill balance for its payment QR.
     await db.query(
       "UPDATE orders SET status='open',subtotal_cents=$1,tax_cents=$2,total_cents=$3,updated_at=now() WHERE id=$4",
       [totals.subtotalCents, totals.taxCents, totals.totalCents, orderId]
     );
+    const ticket = await createKot(db, order, itemIds, req.user);
     if (v.idempotencyKey)
       await db.query(
         'INSERT INTO order_mutations(order_id,idempotency_key,action,request_hash) VALUES($1,$2,$3,$4)',
