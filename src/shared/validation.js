@@ -356,13 +356,13 @@ export const schemas = {
       name,
       email,
       password,
-      role: z.enum(['admin', 'manager', 'cashier', 'kitchen', 'waiter']),
+      role: z.string().trim().min(1).max(80),
     })
     .strict(),
   staffUpdate: z
     .object({
       name,
-      role: z.enum(['admin', 'manager', 'cashier', 'kitchen', 'waiter']),
+      role: z.string().trim().min(1).max(80),
       active: z.boolean(),
     })
     .strict(),

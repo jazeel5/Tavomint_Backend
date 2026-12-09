@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -10,7 +11,6 @@ import { printConfigSchema, mergePrintConfigUpdate } from './print-config.js';
 import { claimPrinterKeysSchema } from '../kitchen/kitchens.js';
 import {
   assertPrintPermission,
-  financialPrintRoles,
   getPrintSettings,
   printStatus,
   previewDocument,
@@ -183,9 +183,10 @@ printingRouter.post('/preview', async (req, res) => {
       .strict(),
     req.body
   );
-  assertPrintPermission(req.user, v.kind);
+  if (v.sourceId || !hasPermission(req.user, 'settings.manage'))
+    assertPrintPermission(req.user, v.kind);
   assert(
-    (v.sourceId && !v.config) || req.user.role === 'admin',
+    (v.sourceId && !v.config) || hasPermission(req.user, 'settings.manage'),
     403,
     'Only administrators can preview custom print settings.'
   );
@@ -219,8 +220,10 @@ printingRouter.get('/jobs', async (req, res) => {
     await recoverPrintJobs(db);
     const params = [],
       where = [];
-    const selectedKind = financialPrintRoles.includes(req.user.role)
-      ? v.kind
+    const selectedKind = hasPermission(req.user, 'printing.receipts')
+      ? hasPermission(req.user, 'printing.use')
+        ? v.kind
+        : 'receipt'
       : 'kot';
     if (selectedKind) {
       params.push(selectedKind);

@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { accessRouter } from './modules/access/access.routes.js';
+import { protectRoutes } from './modules/access/route-permissions.js';
 import {
   authRouter,
   csrfProtection,
@@ -42,6 +44,7 @@ apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  { name: 'roles and permissions', path: '/roles', router: accessRouter },
   {
     name: 'appearance settings',
     path: '/appearance',
@@ -71,6 +74,7 @@ export const staffRouteGroups = [
   { name: 'attendance', path: '/', router: attendanceRouter },
   { name: 'customer accounts', path: '/', router: customerAccountsRouter },
 ];
+apiRouter.use(protectRoutes(staffRouteGroups));
 for (const { path, router } of staffRouteGroups) apiRouter.use(path, router);
 export const publicRouteGroups = [
   {

@@ -11,7 +11,7 @@ adminRouter.get('/staff/assignable', async (req, res) =>
   res.json(
     (
       await pool.query(
-        'SELECT id,name,role FROM users WHERE active ORDER BY name'
+        'SELECT u.id,u.name,u.role,r.name AS "roleName" FROM users u JOIN access_roles r ON r.key=u.role WHERE u.active ORDER BY u.name'
       )
     ).rows
   )
@@ -20,7 +20,7 @@ adminRouter.get('/staff', roles('admin'), async (req, res) =>
   res.json(
     (
       await pool.query(
-        'SELECT id,name,email,role,active FROM users ORDER BY name'
+        'SELECT u.id,u.name,u.email,u.role,u.active,r.name AS "roleName",r.permissions FROM users u JOIN access_roles r ON r.key=u.role ORDER BY u.name'
       )
     ).rows
   )
@@ -28,55 +28,85 @@ adminRouter.get('/staff', roles('admin'), async (req, res) =>
 adminRouter.post('/staff', roles('admin'), async (req, res) => {
   const v = parse(schemas.staff, req.body),
     hash = await bcrypt.hash(v.password, 12);
-  const result = await transaction(async (db) => {
-    const { rows } = await db.query(
-      'INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role,active',
-      [v.name, v.email, hash, v.role]
-    );
-    await db.query(
-      'INSERT INTO employees(linked_user_id,name,job_title,created_by) VALUES($1,$2,$3,$4)',
-      [rows[0].id, rows[0].name, v.role, req.user.id]
-    );
-    await audit(db, req.user.id, 'staff.created', 'user', rows[0].id);
-    return publicUser(rows[0]);
-  });
+  const result = await transaction(
+    async (db) => {
+      const role = (
+        await db.query(
+          'SELECT name,permissions FROM access_roles WHERE key=$1',
+          [v.role]
+        )
+      ).rows[0];
+      assert(role, 400, 'Choose an existing role.');
+      const { rows } = await db.query(
+        'INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role,active',
+        [v.name, v.email, hash, v.role]
+      );
+      await db.query(
+        'INSERT INTO employees(linked_user_id,name,job_title,created_by) VALUES($1,$2,$3,$4)',
+        [rows[0].id, rows[0].name, role.name, req.user.id]
+      );
+      await audit(db, req.user.id, 'staff.created', 'user', rows[0].id);
+      return publicUser({
+        ...rows[0],
+        role_name: role.name,
+        permissions: role.permissions,
+      });
+    },
+    { accessChange: true }
+  );
   res.status(201).json(result);
 });
 adminRouter.put('/staff/:id', roles('admin'), async (req, res) => {
   const userId = parse(id, req.params.id),
     v = parse(schemas.staffUpdate, req.body);
-  const result = await transaction(async (db) => {
-    // Serialize administrator changes so concurrent demotions cannot remove every admin.
-    await db.query(
-      "SELECT pg_advisory_xact_lock(hashtext('poss-staff-administration'))"
-    );
-    const target = (
-      await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [userId])
-    ).rows[0];
-    assert(target, 404, 'Staff member not found.');
-    if (
-      target.role === 'admin' &&
-      target.active &&
-      (v.role !== 'admin' || !v.active)
-    ) {
-      const count = await db.query(
-        "SELECT count(*)::integer AS count FROM users WHERE active AND role='admin'"
+  const result = await transaction(
+    async (db) => {
+      const role = (
+        await db.query(
+          'SELECT name,permissions FROM access_roles WHERE key=$1',
+          [v.role]
+        )
+      ).rows[0];
+      assert(role, 400, 'Choose an existing role.');
+      // Serialize administrator changes so concurrent demotions cannot remove every admin.
+      await db.query(
+        "SELECT pg_advisory_xact_lock(hashtext('poss-staff-administration'))"
       );
-      assert(
-        count.rows[0].count > 1,
-        409,
-        'At least one active administrator must remain.'
+      const target = (
+        await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [userId])
+      ).rows[0];
+      assert(target, 404, 'Staff member not found.');
+      if (
+        target.role === 'admin' &&
+        target.active &&
+        (v.role !== 'admin' || !v.active)
+      ) {
+        const count = await db.query(
+          "SELECT count(*)::integer AS count FROM users WHERE active AND role='admin'"
+        );
+        assert(
+          count.rows[0].count > 1,
+          409,
+          'At least one active administrator must remain.'
+        );
+      }
+      const { rows } = await db.query(
+        'UPDATE users SET name=$1,role=$2,active=$3,session_version=session_version+CASE WHEN $3=false OR role<>$2 THEN 1 ELSE 0 END WHERE id=$4 RETURNING id,name,email,role,active',
+        [v.name, v.role, v.active, userId]
       );
-    }
-    const { rows } = await db.query(
-      'UPDATE users SET name=$1,role=$2,active=$3,session_version=session_version+CASE WHEN $3=false THEN 1 ELSE 0 END WHERE id=$4 RETURNING id,name,email,role,active',
-      [v.name, v.role, v.active, userId]
-    );
-    if (!v.active)
-      await db.query("DELETE FROM sessions WHERE sess->>'userId'=$1", [userId]);
-    await audit(db, req.user.id, 'staff.updated', 'user', userId);
-    return rows[0];
-  });
+      if (!v.active || v.role !== target.role)
+        await db.query("DELETE FROM sessions WHERE sess->>'userId'=$1", [
+          userId,
+        ]);
+      await audit(db, req.user.id, 'staff.updated', 'user', userId);
+      return publicUser({
+        ...rows[0],
+        role_name: role.name,
+        permissions: role.permissions,
+      });
+    },
+    { accessChange: true }
+  );
   res.json(result);
 });
 adminRouter.get('/audit', roles('admin'), async (req, res) => {

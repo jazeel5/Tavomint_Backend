@@ -48,7 +48,7 @@ export function csrfProtection(req, res, next) {
 export async function requireAuth(req, res, next) {
   assert(req.session.userId, 401, 'Sign in to continue.');
   const { rows } = await pool.query(
-    'SELECT id,name,email,role,active,session_version FROM users WHERE id=$1',
+    'SELECT u.*,r.name AS role_name,r.permissions FROM users u JOIN access_roles r ON r.key=u.role WHERE u.id=$1',
     [req.session.userId]
   );
   assert(
@@ -68,10 +68,12 @@ export async function requireAuth(req, res, next) {
   );
 }
 export const roles =
-  (...allowed) =>
+  (..._legacyDefaults) =>
   (req, res, next) => {
+    // All staff routers are protected centrally by method-specific capabilities.
+    // These legacy hooks must never authorize a route outside that boundary.
     assert(
-      allowed.includes(req.user.role),
+      req.permissionChecked,
       403,
       'You do not have permission to perform this action.'
     );
@@ -108,9 +110,10 @@ const loginLimiter = rateLimit({
 const dummyHash = bcrypt.hashSync(randomBytes(24).toString('hex'), 12);
 authRouter.post('/login', loginLimiter, async (req, res) => {
   const input = parse(schemas.login, req.body);
-  const { rows } = await pool.query('SELECT * FROM users WHERE email=$1', [
-    input.email,
-  ]);
+  const { rows } = await pool.query(
+    'SELECT u.*,r.name AS role_name,r.permissions FROM users u JOIN access_roles r ON r.key=u.role WHERE u.email=$1',
+    [input.email]
+  );
   const user = rows[0];
   const valid = await bcrypt.compare(
     input.password,

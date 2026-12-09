@@ -3,6 +3,8 @@ export const publicUser = (row) => ({
   name: row.name,
   email: row.email,
   role: row.role,
+  roleName: row.role_name,
+  permissions: row.permissions || [],
   active: row.active,
 });
 export async function audit(db, actorId, action, entityType, entityId) {

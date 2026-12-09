@@ -46,6 +46,7 @@ export const resetTables = [
 export const preservedTables = [
   'schema_migrations',
   'users',
+  'access_roles',
   'employees',
   'settings',
   'print_settings',

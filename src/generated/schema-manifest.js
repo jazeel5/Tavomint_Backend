@@ -101,5 +101,9 @@ export default [
   {
     "name": "025_app_appearance.sql",
     "checksum": "6ccab052d0f1aad6eb8fe2917fc4f15e1cb12dd1ed1fea20d4131b8eb6baf243"
+  },
+  {
+    "name": "026_roles_permissions.sql",
+    "checksum": "0ec5f36be4aabe61de5edf2bda2da1dcc68eadb35a1aa3916b500adf08859f33"
   }
 ];

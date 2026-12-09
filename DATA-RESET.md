@@ -16,7 +16,7 @@ overrides/history, and previous activity history. Reports consequently start emp
 
 Kept: all menu categories, dishes, variations, add-ons, combo/complimentary
 definitions and recipes; ingredient definitions; employee profiles and salary
-rates; all staff/admin login accounts and passwords; restaurant settings, logos,
+rates; all staff/admin login accounts, passwords and custom roles/permissions; restaurant settings, logos,
 UPI/printing preferences, printer keys, kitchens/routing, and dining-table setup.
 Stock quantities become zero and table staff assignments clear. Existing tracked
 employees restart automatic attendance at the later of today (India time) or

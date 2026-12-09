@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -34,7 +35,7 @@ export const cashSchemas = {
 };
 const hash = (value) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const manager = (user) => ['admin', 'manager'].includes(user.role);
+const manager = (user) => hasPermission(user, 'cash.all');
 function canRead(user, shift) {
   assert(
     manager(user) || shift.user_id === user.id,

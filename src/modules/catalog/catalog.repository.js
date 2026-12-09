@@ -117,6 +117,8 @@ export async function getInventory(db = pool) {
 }
 export async function getAssignableStaff(db = pool) {
   return (
-    await db.query('SELECT id,name,role FROM users WHERE active ORDER BY name')
+    await db.query(
+      'SELECT u.id,u.name,u.role,r.name AS "roleName" FROM users u JOIN access_roles r ON r.key=u.role WHERE u.active ORDER BY u.name'
+    )
   ).rows;
 }

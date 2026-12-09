@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { prepareMealItems } from './meal-offers.js';
 import { createHash } from 'node:crypto';
 import {
@@ -279,7 +280,8 @@ export async function createOrder(
   { draftId, roundOffEnabled } = {}
 ) {
   assert(
-    user.role !== 'waiter' || (v.discountCents === 0 && !v.discountPercentBps),
+    hasPermission(user, 'orders.discount') ||
+      (v.discountCents === 0 && !v.discountPercentBps),
     403,
     'A cashier or manager must authorize manual discounts.'
   );

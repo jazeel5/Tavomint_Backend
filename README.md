@@ -15,6 +15,10 @@ Migration 023 adds an administrator-only [restaurant data reset](DATA-RESET.md)
 in Settings. Deploying it does not delete data; an administrator must review and
 confirm the deletion in the app.
 
+Migration 026 adds [custom roles and editable permissions](ROLES.md). Existing
+staff keep their roles and default access. Apply this migration and deploy the
+backend before the matching Roles & permissions frontend.
+
 ## Discounts, round-off and appearance
 
 Migration 024 adds manual percentage discounts and saved rounding policies.
@@ -34,7 +38,7 @@ rejected. Receipt `showRoundOff` defaults to true.
 
 Migration 025 stores workspace appearance separately from print settings.
 `GET /api/appearance` exposes only `{appName,logoDataUrl,theme,primaryColor,accentColor}`
-for sign-in branding. `PUT /api/appearance` requires an administrator session and
+for sign-in branding. `PUT /api/appearance` requires `settings.manage` permission and
 CSRF protection. Themes are `light`, `dark` or `system`; colors are six-digit hex.
 The app normalizes image uploads to bounded PNGs; the API validates decoded image
 dimensions and size. App branding does not modify restaurant printing identity.

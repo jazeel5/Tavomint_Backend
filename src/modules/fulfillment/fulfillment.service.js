@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { assert } from '../../shared/domain.js';
 import { getOrder } from '../orders/orders.repository.js';
 import { recordOrderAction } from '../orders/order.service.js';
@@ -27,12 +28,20 @@ export async function updateFulfillment(db, orderId, input, user) {
   );
   const target = input.status || order.fulfillment_status;
   assertFulfillmentTransition(order, target);
-  if (user.role === 'kitchen')
+  if (input.status && ['preparing', 'ready'].includes(input.status))
     assert(
-      !Object.hasOwn(input, 'deliveryEmployeeId') &&
-        ['preparing', 'ready'].includes(target),
+      hasPermission(user, 'kitchen.manage'),
       403,
-      'Kitchen staff can only update preparation and readiness.'
+      'Kitchen permission is required to update preparation.'
+    );
+  if (
+    Object.hasOwn(input, 'deliveryEmployeeId') ||
+    (input.status && !['preparing', 'ready'].includes(input.status))
+  )
+    assert(
+      hasPermission(user, 'delivery.manage'),
+      403,
+      'Delivery and takeaway permission is required to assign staff or hand over orders.'
     );
   let employeeId = order.delivery_employee_id;
   let employeeName = order.delivery_employee_name;

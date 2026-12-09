@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { Router } from 'express';
 import { pool, transaction } from '../../db/pool.js';
 import { manage, operate, serve, roles, csrfToken } from '../auth/auth.js';
@@ -25,7 +26,6 @@ import {
 } from '../kitchen/kitchens.js';
 export const catalogRouter = Router();
 catalogRouter.get('/bootstrap', async (req, res) => {
-  const kitchen = req.user.role === 'kitchen';
   const [
     settings,
     categories,
@@ -37,13 +37,13 @@ catalogRouter.get('/bootstrap', async (req, res) => {
     kitchens,
   ] = await Promise.all([
     getSettings(),
-    getCategories(),
-    getMenu(),
-    getTables(),
-    kitchen ? [] : getCustomers(),
-    kitchen || req.user.role === 'waiter' ? [] : getInventory(),
-    getAssignableStaff(),
-    getKitchens(),
+    hasPermission(req.user, 'menu.view') ? getCategories() : [],
+    hasPermission(req.user, 'menu.view') ? getMenu() : [],
+    hasPermission(req.user, 'orders.view') ? getTables() : [],
+    hasPermission(req.user, 'customers.manage') ? getCustomers() : [],
+    hasPermission(req.user, 'inventory.view') ? getInventory() : [],
+    hasPermission(req.user, 'orders.view') ? getAssignableStaff() : [],
+    hasPermission(req.user, 'menu.view') ? getKitchens() : [],
   ]);
   res.json({
     user: req.user,

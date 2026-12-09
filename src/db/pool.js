@@ -22,7 +22,7 @@ pool.on('error', (error) =>
 export const readTransaction = (fn) => transaction(fn, { readOnly: true });
 export async function transaction(
   fn,
-  { dataReset = false, readOnly = false } = {}
+  { dataReset = false, readOnly = false, accessChange = false } = {}
 ) {
   const client = await pool.connect();
   let brokenConnection;
@@ -36,6 +36,9 @@ export async function transaction(
     );
     const context = staffRequestContext.getStore();
     if (context) {
+      await client.query(
+        `SELECT ${accessChange ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtext('tavomint-access-control'))`
+      );
       const { rows } = await client.query(
         'SELECT active,session_version FROM users WHERE id=$1',
         [context.userId]

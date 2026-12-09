@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { Router } from 'express';
 import { pool, transaction } from '../../db/pool.js';
 import { serve } from '../auth/auth.js';
@@ -31,7 +32,8 @@ async function lockedDraft(db, draftId) {
 }
 async function validateDraft(db, v, user) {
   assert(
-    user.role !== 'waiter' || (v.discountCents === 0 && !v.discountPercentBps),
+    hasPermission(user, 'orders.discount') ||
+      (v.discountCents === 0 && !v.discountPercentBps),
     403,
     'A cashier or manager must authorize manual discounts.'
   );

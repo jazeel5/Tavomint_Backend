@@ -1,3 +1,4 @@
+import { hasPermission } from '../access/permissions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { pool } from '../../db/pool.js';
 import { assert, HttpError } from '../../shared/domain.js';
@@ -25,10 +26,9 @@ export async function lockPrintQueue(db) {
     "SELECT pg_advisory_xact_lock(hashtext('tavomint-print-queue'))"
   );
 }
-export const financialPrintRoles = ['admin', 'manager', 'cashier'];
 export function assertPrintPermission(user, kind) {
   assert(
-    kind === 'kot' || financialPrintRoles.includes(user.role),
+    hasPermission(user, kind === 'kot' ? 'printing.use' : 'printing.receipts'),
     403,
     'Your role cannot print customer bills.'
   );
@@ -150,11 +150,16 @@ export async function enqueuePrint(
     replacement = null,
     purpose = snapshot?.purpose || 'normal',
     internalUpdate = false,
+    automatic = false,
   } = {}
 ) {
   await lockPrintQueue(db);
   const { kind, sourceId, requestKey, reprintReason = '' } = input;
-  assertPrintPermission(user, kind);
+  // Sending/amending an order must preserve the restaurant's automatic KOT
+  // policy even when this role cannot request manual copies. This flag is only
+  // supplied by internal order transactions, never by the HTTP request schema.
+  if (!(automatic && kind === 'kot' && hasPermission(user, 'orders.manage')))
+    assertPrintPermission(user, kind);
   const fingerprint = hashToken(
     JSON.stringify({
       kind,
@@ -336,7 +341,7 @@ export async function enqueueAutoKot(db, ticket, user) {
     db,
     { kind: 'kot', sourceId: ticket.id, requestKey: randomUUID() },
     user,
-    { config }
+    { config, automatic: true }
   );
 }
 
@@ -421,7 +426,7 @@ export async function enqueueKotRemoval(
       db,
       { kind: 'kot', sourceId: state.ticketId, requestKey: randomUUID() },
       user,
-      { config, replacement: document, internalUpdate: true }
+      { config, replacement: document, internalUpdate: true, automatic: true }
     );
   }
   // One selected item can appear in its original KOT and in a later change
@@ -465,6 +470,7 @@ export async function enqueueKotRemoval(
         replacement: document,
         internalUpdate: true,
         purpose: 'removal',
+        automatic: true,
       }
     );
   }
@@ -540,6 +546,7 @@ export async function enqueueKotReplacement(
           config,
           internalUpdate: true,
           purpose: hasPreparation ? 'normal' : 'removal',
+          automatic: true,
         }
       );
     created.push({ ...ticket, number: Number(ticket.number) });
