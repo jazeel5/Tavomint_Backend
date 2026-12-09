@@ -360,7 +360,7 @@ export async function operationalReports(db, dates) {
       ),
     () =>
       db.query(
-        `SELECT tax_rate_bps AS "taxRateBps",count(*)::integer AS bills,sum(subtotal_cents)::float8 AS "subtotalCents",sum(discount_cents)::float8 AS "discountCents",sum(tax_cents)::float8 AS "taxCents",sum(total_cents)::float8 AS "totalCents" FROM orders o WHERE ${settled} GROUP BY tax_rate_bps ORDER BY tax_rate_bps`,
+        `SELECT tax_rate_bps AS "taxRateBps",count(*)::integer AS bills,sum(subtotal_cents)::float8 AS "subtotalCents",sum(discount_cents)::float8 AS "discountCents",sum(tax_cents)::float8 AS "taxCents",sum(round_off_cents)::float8 AS "roundOffCents",sum(total_cents)::float8 AS "totalCents" FROM orders o WHERE ${settled} GROUP BY tax_rate_bps ORDER BY tax_rate_bps`,
         args
       ),
     () =>
@@ -433,6 +433,7 @@ const csvColumns = {
     'subtotalCents',
     'discountCents',
     'taxCents',
+    'roundOffCents',
     'totalCents',
   ],
   discounts: [

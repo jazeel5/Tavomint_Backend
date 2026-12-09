@@ -52,6 +52,8 @@ test('amendments conserve fixed discounts, bound loyalty and recalculate origina
       taxCents: 96,
       totalCents: 1996,
       taxAdjustmentCents: 1,
+      roundOffCents: 0,
+      roundOffEnabled: false,
     }
   );
   assert.deepEqual(
@@ -64,6 +66,8 @@ test('amendments conserve fixed discounts, bound loyalty and recalculate origina
       taxCents: 45,
       totalCents: 945,
       taxAdjustmentCents: 0,
+      roundOffCents: 0,
+      roundOffEnabled: false,
     }
   );
   assert.throws(

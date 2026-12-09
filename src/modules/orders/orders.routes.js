@@ -4,7 +4,8 @@ import { operate, serve, manage, roles } from '../auth/auth.js';
 import { id, schemas, parse } from '../../shared/validation.js';
 import {
   assert,
-  calculateTotals,
+  calculateBillTotals,
+  orderDiscount,
   assertStatusTransition,
   assertPayments,
 } from '../../shared/domain.js';
@@ -32,7 +33,6 @@ import {
 import { renderEBill } from './e-bill.js';
 import { getPrintSettings } from '../printing/printing.repository.js';
 import { splitBill, mergeBills } from './bill.service.js';
-import { preserveTaxAdjustment } from './bill-math.js';
 import { cancelUnpaidOrder } from './cancellation.service.js';
 import {
   assertFulfillmentEditable,
@@ -186,17 +186,30 @@ ordersRouter.patch('/:id/discount', operate, async (req, res) => {
         [orderId]
       )
     ).rows;
-    const totals = calculateTotals(items, v.discountCents, order.tax_rate_bps);
+    const totals = calculateBillTotals(items, v, order.tax_rate_bps, {
+      roundOffEnabled: order.round_off_enabled || false,
+    });
     await db.query(
-      'UPDATE orders SET discount_cents=$1,tax_cents=$2,total_cents=$3,tax_adjustment_cents=0,updated_at=now() WHERE id=$4',
-      [totals.discountCents, totals.taxCents, totals.totalCents, orderId]
+      'UPDATE orders SET discount_cents=$1,tax_cents=$2,total_cents=$3,tax_adjustment_cents=0,discount_type=$5,discount_percent_bps=$6,round_off_cents=$7,updated_at=now() WHERE id=$4',
+      [
+        totals.discountCents,
+        totals.taxCents,
+        totals.totalCents,
+        orderId,
+        v.discountType,
+        v.discountPercentBps,
+        totals.roundOffCents,
+      ]
     );
     const { invalidateOrderPrints } =
       await import('../printing/printing.repository.js');
     await invalidateOrderPrints(db, orderId);
     await recordOrderAction(db, req.user, orderId, 'order.discount_updated', {
       fromCents: order.discount_cents,
-      toCents: v.discountCents,
+      toCents: totals.discountCents,
+      discountType: v.discountType,
+      discountPercentBps: v.discountPercentBps,
+      roundOffCents: totals.roundOffCents,
       reason: v.reason,
     });
     return getOrder(orderId, db);
@@ -394,20 +407,32 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
       400,
       'An order can contain at most 500 item lines.'
     );
-    const totals = preserveTaxAdjustment(
-      calculateTotals(
-        [...existing, ...items],
-        order.discount_cents,
-        order.tax_rate_bps
-      ),
-      order.tax_adjustment_cents
+    const totals = calculateBillTotals(
+      [...existing, ...items],
+      orderDiscount(order),
+      order.tax_rate_bps,
+      {
+        taxAdjustmentCents:
+          order.discount_type === 'percent'
+            ? 0
+            : order.tax_adjustment_cents || 0,
+        roundOffEnabled: order.round_off_enabled || false,
+      }
     );
     await consumeStock(db, orderId, quantities, req.user.id);
     const itemIds = await insertItems(db, orderId, items);
     // Automatic KOT printing reads the updated bill balance for its payment QR.
     await db.query(
-      "UPDATE orders SET status='open',subtotal_cents=$1,tax_cents=$2,total_cents=$3,updated_at=now() WHERE id=$4",
-      [totals.subtotalCents, totals.taxCents, totals.totalCents, orderId]
+      "UPDATE orders SET status='open',subtotal_cents=$1,tax_cents=$2,total_cents=$3,discount_cents=$5,round_off_cents=$6,tax_adjustment_cents=$7,updated_at=now() WHERE id=$4",
+      [
+        totals.subtotalCents,
+        totals.taxCents,
+        totals.totalCents,
+        orderId,
+        totals.discountCents,
+        totals.roundOffCents,
+        totals.taxAdjustmentCents,
+      ]
     );
     const ticket = await createKot(db, order, itemIds, req.user);
     if (v.idempotencyKey)

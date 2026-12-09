@@ -50,6 +50,11 @@ function snapshot(order) {
     deliveryEmployeeName: order.deliveryEmployeeName,
     subtotalCents: order.subtotalCents,
     discountCents: order.discountCents,
+    discountType: order.discountType,
+    discountPercentBps: order.discountPercentBps,
+    roundOffEnabled: order.roundOffEnabled,
+    roundOffCents: order.roundOffCents,
+    taxRateBps: order.taxRateBps,
     taxCents: order.taxCents,
     totalCents: order.totalCents,
     notes: order.notes,
@@ -81,7 +86,7 @@ async function saveMutation(db, orderId, key, action, hash, result) {
 }
 async function updateTotals(db, id, t) {
   await db.query(
-    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,updated_at=now() WHERE id=$6',
+    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,round_off_cents=$7,discount_type=$8,discount_percent_bps=$9,updated_at=now() WHERE id=$6',
     [
       t.subtotalCents,
       t.discountCents,
@@ -89,6 +94,9 @@ async function updateTotals(db, id, t) {
       t.totalCents,
       t.taxAdjustmentCents,
       id,
+      t.roundOffCents,
+      t.discountType,
+      t.discountPercentBps,
     ]
   );
 }
@@ -182,7 +190,7 @@ export async function splitBill(db, sourceId, input, user) {
   const t = allocation.split;
   const child = (
     await db.query(
-      'INSERT INTO orders(type,table_id,service_table_id,table_name,customer_id,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,status,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,tax_adjustment_cents,notes,coupon_code,created_by,idempotency_key,request_hash,split_from_order_id,customer_alternate_phone) VALUES($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING id',
+      'INSERT INTO orders(type,table_id,service_table_id,table_name,customer_id,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,status,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,tax_adjustment_cents,notes,coupon_code,created_by,idempotency_key,request_hash,split_from_order_id,customer_alternate_phone,discount_type,discount_percent_bps,round_off_enabled,round_off_cents) VALUES($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) RETURNING id',
       [
         source.type,
         source.table_id || source.service_table_id,
@@ -209,6 +217,10 @@ export async function splitBill(db, sourceId, input, user) {
         hash,
         sourceId,
         source.customer_alternate_phone,
+        t.discountType,
+        t.discountPercentBps,
+        t.roundOffEnabled,
+        t.roundOffCents,
       ]
     )
   ).rows[0];
@@ -329,7 +341,7 @@ export async function mergeBills(db, targetId, input, user) {
       [targetId, source.id]
     );
     await db.query(
-      "UPDATE orders SET status='merged',merged_into_order_id=$1,bill_snapshot=$2,subtotal_cents=0,discount_cents=0,tax_cents=0,total_cents=0,tax_adjustment_cents=0,updated_at=now() WHERE id=$3",
+      "UPDATE orders SET status='merged',merged_into_order_id=$1,bill_snapshot=$2,subtotal_cents=0,discount_cents=0,tax_cents=0,total_cents=0,tax_adjustment_cents=0,round_off_cents=0,updated_at=now() WHERE id=$3",
       [targetId, JSON.stringify(before), source.id]
     );
     await setFulfillmentState(db, source, 'cancelled', user, {

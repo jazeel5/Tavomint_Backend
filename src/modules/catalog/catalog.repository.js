@@ -2,7 +2,7 @@ import { pool } from '../../db/pool.js';
 import { assert } from '../../shared/domain.js';
 export async function getSettings(db = pool) {
   const { rows } = await db.query(
-    'SELECT restaurant_name AS "restaurantName",address,phone,gst_number AS "gstNumber",currency,tax_rate_bps AS "taxRateBps" FROM settings'
+    'SELECT restaurant_name AS "restaurantName",address,phone,gst_number AS "gstNumber",currency,tax_rate_bps AS "taxRateBps",round_off_enabled AS "roundOffEnabled" FROM settings'
   );
   assert(
     rows[0],

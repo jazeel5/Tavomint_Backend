@@ -15,6 +15,32 @@ Migration 023 adds an administrator-only [restaurant data reset](DATA-RESET.md)
 in Settings. Deploying it does not delete data; an administrator must review and
 confirm the deletion in the app.
 
+## Discounts, round-off and appearance
+
+Migration 024 adds manual percentage discounts and saved rounding policies.
+Order/draft input accepts `discountType: "amount" | "percent"`, `discountCents`
+for amount mode, and `discountPercentBps` (0–10000, where 1000 means 10%) for
+percent mode. Percent input must have zero `discountCents`; amount input must have
+zero `discountPercentBps`. Coupons remain exclusive with manual discounts.
+Percentages apply before tax and recalculate after item edits. Monetary values
+remain integer paise. `PATCH /orders/:id/discount` also requires a reason.
+
+`settings.roundOffEnabled` defaults to true for new orders. Each order snapshots
+its policy; existing orders migrate with rounding disabled. The saved signed
+`roundOffCents` adjusts the final payable to the nearest rupee, with 50 paise
+rounding up. Payments, account balances, receipts and reports use the saved total.
+Split bills round separately; merging different saved rounding policies is
+rejected. Receipt `showRoundOff` defaults to true.
+
+Migration 025 stores workspace appearance separately from print settings.
+`GET /api/appearance` exposes only `{appName,logoDataUrl,theme,primaryColor,accentColor}`
+for sign-in branding. `PUT /api/appearance` requires an administrator session and
+CSRF protection. Themes are `light`, `dark` or `system`; colors are six-digit hex.
+The app normalizes image uploads to bounded PNGs; the API validates decoded image
+dimensions and size. App branding does not modify restaurant printing identity.
+
+Deploy the backend with both migrations before deploying the matching frontend.
+
 ## Local development
 
 Use Node.js 22.14 or newer and a running PostgreSQL server. DBeaver is a

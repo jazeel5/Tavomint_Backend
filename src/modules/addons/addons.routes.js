@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { pool, transaction } from '../../db/pool.js';
 import { roles, manage, operate, serve } from '../auth/auth.js';
-import { assert, calculateTotals } from '../../shared/domain.js';
+import { assert, calculateBillTotals } from '../../shared/domain.js';
 import { id, parse } from '../../shared/validation.js';
 import { audit } from '../../shared/audit.js';
 import { getOrder, lockOrder } from '../orders/orders.repository.js';
@@ -232,7 +232,9 @@ addonsRouter.post('/orders/:id/loyalty', operate, async (req, res) => {
       };
     }
     assert(
-      !order.coupon_code && order.discount_cents === 0,
+      !order.coupon_code &&
+        order.discount_cents === 0 &&
+        order.discount_type !== 'percent',
       409,
       'Loyalty points cannot be combined with coupons or another discount.'
     );
@@ -252,14 +254,22 @@ addonsRouter.post('/orders/:id/loyalty', operate, async (req, res) => {
       400,
       'The loyalty discount cannot exceed the order subtotal.'
     );
-    const totals = calculateTotals(
+    const totals = calculateBillTotals(
       [{ quantity: 1, unitPriceCents: order.subtotal_cents }],
-      discount,
-      order.tax_rate_bps
+      { discountCents: discount },
+      order.tax_rate_bps,
+      { roundOffEnabled: order.round_off_enabled || false }
     );
     await db.query(
-      'UPDATE orders SET discount_cents=$1,tax_cents=$2,total_cents=$3,loyalty_points_redeemed=$4,loyalty_discount_cents=$1,tax_adjustment_cents=0,updated_at=now() WHERE id=$5',
-      [discount, totals.taxCents, totals.totalCents, v.points, orderId]
+      'UPDATE orders SET discount_cents=$1,tax_cents=$2,total_cents=$3,loyalty_points_redeemed=$4,loyalty_discount_cents=$1,tax_adjustment_cents=0,round_off_cents=$6,updated_at=now() WHERE id=$5',
+      [
+        discount,
+        totals.taxCents,
+        totals.totalCents,
+        v.points,
+        orderId,
+        totals.roundOffCents,
+      ]
     );
     await saveLedger(
       db,

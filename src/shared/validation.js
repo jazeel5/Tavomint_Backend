@@ -200,6 +200,33 @@ const couponCode = z
     'Use 2–32 letters, numbers, underscores or hyphens.'
   );
 const revision = z.number().int().min(1).max(2147483647);
+const discountPercent = z.number().int().min(0).max(10000);
+const manualDiscountFields = {
+  discountType: z.enum(['amount', 'percent']).default('amount'),
+  discountPercentBps: discountPercent.default(0),
+  discountCents: cents.default(0),
+};
+function validateManualDiscount(value, ctx) {
+  if (
+    value.discountType === 'percent'
+      ? value.discountCents !== 0
+      : value.discountPercentBps !== 0
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['discountCents'],
+      message: 'Provide either a discount amount or a percentage.',
+    });
+  if (
+    value.couponCode &&
+    (value.discountCents > 0 || value.discountType === 'percent')
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['discountCents'],
+      message: 'Use either a coupon or a manual discount.',
+    });
+}
 export const schemas = {
   login: z.object({ email, password: existingPassword }).strict(),
   password: z
@@ -303,6 +330,7 @@ export const schemas = {
         ),
       currency: z.literal('INR'),
       taxRateBps: z.number().int().min(0).max(10000),
+      roundOffEnabled: z.boolean().optional(),
     })
     .strict(),
   status: z.object({ status: z.enum(['preparing', 'ready']) }).strict(),
@@ -371,12 +399,13 @@ schemas.order = z
     assignedTo: id.nullish(),
     couponCode: couponCode.optional(),
     notes: text.default(''),
-    discountCents: cents.default(0),
+    ...manualDiscountFields,
     items,
     idempotencyKey: id,
   })
   .strict()
   .superRefine((v, ctx) => {
+    validateManualDiscount(v, ctx);
     if (v.type === 'dine_in' && !v.tableId)
       ctx.addIssue({
         code: 'custom',
@@ -388,12 +417,6 @@ schemas.order = z
         code: 'custom',
         message: 'Only dine-in orders can use a table.',
         path: ['tableId'],
-      });
-    if (v.couponCode && v.discountCents > 0)
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Use either a coupon or a manual discount.',
-        path: ['discountCents'],
       });
   });
 schemas.append = z.object({ items, idempotencyKey: id.optional() }).strict();
@@ -439,21 +462,16 @@ const draftFields = {
   assignedTo: id.nullish(),
   couponCode: couponCode.optional(),
   notes: text.default(''),
-  discountCents: cents.default(0),
+  ...manualDiscountFields,
   items: z.array(items.element).max(100),
 };
 function validateDraftChoices(value, ctx) {
+  validateManualDiscount(value, ctx);
   if (value.type !== 'dine_in' && value.tableId)
     ctx.addIssue({
       code: 'custom',
       message: 'Only dine-in orders can use a table.',
       path: ['tableId'],
-    });
-  if (value.couponCode && value.discountCents > 0)
-    ctx.addIssue({
-      code: 'custom',
-      message: 'Use either a coupon or a manual discount.',
-      path: ['discountCents'],
     });
 }
 schemas.draft = z
@@ -477,8 +495,36 @@ schemas.metadata = z
     'Provide at least one field to update.'
   );
 schemas.discount = z
-  .object({ discountCents: cents, reason: z.string().trim().min(3).max(500) })
-  .strict();
+  .object({
+    ...manualDiscountFields,
+    discountCents: cents.optional(),
+    discountPercentBps: discountPercent.optional(),
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const field =
+      value.discountType === 'percent' ? 'discountPercentBps' : 'discountCents';
+    if (value[field] === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: [field],
+        message: 'Enter a discount value, or zero to remove it.',
+      });
+    validateManualDiscount(
+      {
+        ...value,
+        discountCents: value.discountCents ?? 0,
+        discountPercentBps: value.discountPercentBps ?? 0,
+      },
+      ctx
+    );
+  })
+  .transform((value) => ({
+    ...value,
+    discountCents: value.discountCents ?? 0,
+    discountPercentBps: value.discountPercentBps ?? 0,
+  }));
 const day = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)

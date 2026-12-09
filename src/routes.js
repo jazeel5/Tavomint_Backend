@@ -5,6 +5,10 @@ import {
   requireAuth,
 } from './modules/auth/auth.js';
 import { catalogRouter } from './modules/catalog/catalog.routes.js';
+import {
+  appearancePublicRouter,
+  appearanceRouter,
+} from './modules/appearance/appearance.routes.js';
 import { ordersRouter } from './modules/orders/orders.routes.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { dataResetRouter } from './modules/admin/data-reset.routes.js';
@@ -32,11 +36,17 @@ import {
 
 export const apiRouter = Router();
 apiRouter.use('/guest', guestPublicRouter);
+apiRouter.use('/appearance', appearancePublicRouter);
 apiRouter.use('/', csrfProtection);
 apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  {
+    name: 'appearance settings',
+    path: '/appearance',
+    router: appearanceRouter,
+  },
   { name: 'data reset', path: '/data-reset', router: dataResetRouter },
   {
     name: 'fulfillment staff',
@@ -63,6 +73,11 @@ export const staffRouteGroups = [
 ];
 for (const { path, router } of staffRouteGroups) apiRouter.use(path, router);
 export const publicRouteGroups = [
+  {
+    name: 'app appearance',
+    path: '/appearance',
+    router: appearancePublicRouter,
+  },
   {
     name: 'print agent (bearer token)',
     path: '/print-agent',

@@ -74,6 +74,7 @@ export const printVisibilityDefaults = Object.freeze({
   showSubtotal: true,
   showDiscount: true,
   showTax: true,
+  showRoundOff: true,
   showTotal: true,
   showCoupon: true,
   showPaymentStatus: true,

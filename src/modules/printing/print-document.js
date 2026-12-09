@@ -94,6 +94,8 @@ export function samplePrintDocument(kind) {
     subtotalCents: 48000,
     discountCents: 0,
     taxCents: 2400,
+    roundOffEnabled: true,
+    roundOffCents: 0,
     totalCents: 50400,
   };
   return kind === 'kot'
@@ -387,7 +389,7 @@ export function renderPrintDocument({
       ? `<div class="kot-items-heading${!profile.showQuantities ? ' no-quantity' : ''}">${profile.showItemNames ? '<span>Item</span>' : ''}${profile.showQuantities ? '<span class="quantity-heading">Qty.</span>' : ''}</div>`
       : '';
   const totalsContent = !kot
-    ? `${profile.showSubtotal ? pair('Subtotal', money(doc.subtotalCents)) : ''}${profile.showDiscount && Number(doc.discountCents) > 0 ? pair('Discount', '−' + money(doc.discountCents)) : ''}${profile.showTax ? pair('Tax', money(doc.taxCents)) : ''}${profile.showTotal ? pair('TOTAL', money(doc.totalCents), 'grand-total') : ''}${profile.showCoupon && doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}`
+    ? `${profile.showSubtotal ? pair('Subtotal', money(doc.subtotalCents)) : ''}${profile.showDiscount && Number(doc.discountCents) > 0 ? pair(doc.discountType === 'percent' ? `Discount (${Number(doc.discountPercentBps || 0) / 100}%)` : 'Discount', '−' + money(doc.discountCents)) : ''}${profile.showTax ? pair('Tax', money(doc.taxCents)) : ''}${profile.showRoundOff && (doc.roundOffEnabled || doc.roundOffCents) ? pair('Round off', (Number(doc.roundOffCents) > 0 ? '+' : Number(doc.roundOffCents) < 0 ? '−' : '') + money(Math.abs(Number(doc.roundOffCents || 0)))) : ''}${profile.showTotal ? pair('TOTAL', money(doc.totalCents), 'grand-total') : ''}${profile.showCoupon && doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}`
     : '';
   const paymentContent = !kot
     ? `${profile.showPaymentStatus ? paragraph(human(doc.paymentStatus).toUpperCase(), 'payment-status') : ''}${

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { config } from '../../config/env.js';
 import { pool, transaction } from '../../db/pool.js';
 import { manage, serve } from '../auth/auth.js';
-import { assert, calculateTotals } from '../../shared/domain.js';
+import { assert, calculateBillTotals } from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
 import { getOrder, orderEvent } from '../orders/orders.repository.js';
 import { getSettings, getPublicMenu } from '../catalog/catalog.repository.js';
@@ -84,7 +84,7 @@ export const guestLinkSchema = z
   });
 const tokenHash = (token) => createHash('sha256').update(token).digest('hex');
 const linkSelect = `SELECT l.id,l.name,l.kind,l.table_id AS "tableId",t.name AS "tableName",l.active,l.created_at AS "createdAt",l.updated_at AS "updatedAt" FROM guest_links l LEFT JOIN dining_tables t ON t.id=l.table_id`;
-const requestSelect = `SELECT r.id,r.link_id AS "linkId",l.name AS "linkName",r.kind,r.status,r.table_id AS "tableId",r.table_name AS "tableName",r.order_type AS "orderType",r.guest_name AS "guestName",r.guest_phone AS "guestPhone",r.notes,r.items,r.quoted_subtotal_cents AS "quotedSubtotalCents",r.quoted_tax_cents AS "quotedTaxCents",r.quoted_total_cents AS "quotedTotalCents",r.order_id AS "orderId",o.number::text AS "orderNumber",r.reason,u.name AS "handledByName",r.created_at AS "createdAt",r.updated_at AS "updatedAt" FROM guest_requests r JOIN guest_links l ON l.id=r.link_id LEFT JOIN orders o ON o.id=r.order_id LEFT JOIN users u ON u.id=r.handled_by`;
+const requestSelect = `SELECT r.id,r.link_id AS "linkId",l.name AS "linkName",r.kind,r.status,r.table_id AS "tableId",r.table_name AS "tableName",r.order_type AS "orderType",r.guest_name AS "guestName",r.guest_phone AS "guestPhone",r.notes,r.items,r.quoted_subtotal_cents AS "quotedSubtotalCents",r.quoted_tax_cents AS "quotedTaxCents",r.quoted_total_cents AS "quotedTotalCents",r.quoted_round_off_cents AS "quotedRoundOffCents",r.quoted_round_off_enabled AS "quotedRoundOffEnabled",r.order_id AS "orderId",o.number::text AS "orderNumber",r.reason,u.name AS "handledByName",r.created_at AS "createdAt",r.updated_at AS "updatedAt" FROM guest_requests r JOIN guest_links l ON l.id=r.link_id LEFT JOIN orders o ON o.id=r.order_id LEFT JOIN users u ON u.id=r.handled_by`;
 
 export function allowedGuestOrigin(origin) {
   if (!origin) return true; // API clients still need an unguessable link token.
@@ -173,13 +173,17 @@ function publicRequest(value) {
     orderNumber: value.orderNumber || null,
     reason: value.status === 'rejected' ? value.reason : '',
     quotedTotalCents: value.quotedTotalCents,
+    quotedRoundOffCents: value.quotedRoundOffCents,
+    quotedRoundOffEnabled: value.quotedRoundOffEnabled,
     createdAt: value.createdAt,
   };
 }
-async function quote(db, items, type) {
+async function quote(db, items, type, { roundOffEnabled } = {}) {
   const prepared = await prepareItems(db, items, type),
     settings = await getSettings(db);
-  const totals = calculateTotals(prepared.items, 0, settings.taxRateBps);
+  const totals = calculateBillTotals(prepared.items, {}, settings.taxRateBps, {
+    roundOffEnabled: roundOffEnabled ?? settings.roundOffEnabled ?? true,
+  });
   return {
     items: items.map((input, index) => {
       const lines = prepared.items.filter((item) => item.sourceIndex === index);
@@ -213,6 +217,7 @@ guestPublicRouter.get('/:token', reads, async (req, res) => {
       phone: settings.phone,
       currency: settings.currency,
       taxRateBps: settings.taxRateBps,
+      roundOffEnabled: settings.roundOffEnabled ?? true,
     },
     link: { name: link.name, kind: link.kind, tableName: link.tableName },
     categories: categories.filter((category) =>
@@ -273,7 +278,7 @@ async function submit(req, res, service = false) {
           link.kind === 'table' ? 'dine_in' : 'takeaway'
         );
     const inserted = await db.query(
-      `INSERT INTO guest_requests(link_id,client_key,request_hash,kind,table_id,table_name,order_type,guest_name,guest_phone,notes,items,quoted_subtotal_cents,quoted_tax_cents,quoted_total_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      `INSERT INTO guest_requests(link_id,client_key,request_hash,kind,table_id,table_name,order_type,guest_name,guest_phone,notes,items,quoted_subtotal_cents,quoted_tax_cents,quoted_total_cents,quoted_round_off_enabled,quoted_round_off_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
       [
         link.id,
         value.clientKey,
@@ -289,6 +294,8 @@ async function submit(req, res, service = false) {
         priced.totals.subtotalCents,
         priced.totals.taxCents,
         priced.totals.totalCents,
+        priced.totals.roundOffEnabled || false,
+        priced.totals.roundOffCents || 0,
       ]
     );
     return getRequest(db, inserted.rows[0].id);
@@ -474,9 +481,13 @@ guestStaffRouter.post('/guest-requests/:id/accept', async (req, res) => {
       quantity: item.quantity,
       notes: item.notes,
     }));
-    const latest = await quote(db, input, row.order_type);
+    const latest = await quote(db, input, row.order_type, {
+      roundOffEnabled: row.quoted_round_off_enabled,
+    });
     assert(
       latest.totals.totalCents === row.quoted_total_cents &&
+        latest.totals.subtotalCents === row.quoted_subtotal_cents &&
+        latest.totals.taxCents === row.quoted_tax_cents &&
         latest.items.every(
           (item, index) =>
             item.unitPriceCents === row.items[index].unitPriceCents
@@ -492,7 +503,16 @@ guestStaffRouter.post('/guest-requests/:id/accept', async (req, res) => {
       items: input,
       idempotencyKey: row.id,
     });
-    const { order } = await createOrder(db, payload, req.user);
+    const { order } = await createOrder(db, payload, req.user, {
+      roundOffEnabled: row.quoted_round_off_enabled,
+    });
+    assert(
+      order.subtotalCents === row.quoted_subtotal_cents &&
+        order.taxCents === row.quoted_tax_cents &&
+        order.totalCents === row.quoted_total_cents,
+      409,
+      'Menu prices or taxes changed. Reject this request and ask the guest to submit again.'
+    );
     if (row.guest_name || row.guest_phone)
       await db.query(
         'UPDATE orders SET customer_name=$1,customer_phone=$2 WHERE id=$3',

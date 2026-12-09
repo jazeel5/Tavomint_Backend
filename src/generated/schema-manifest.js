@@ -93,5 +93,13 @@ export default [
   {
     "name": "023_data_reset.sql",
     "checksum": "41fff705005c5091cc459b0e43b7d2c3ad4df6020fedb25afbbc39a06c4c63c7"
+  },
+  {
+    "name": "024_bill_discounts_round_off.sql",
+    "checksum": "f6ca167c702b2df20f66b5119fbe660affd5d936c4fa899bace0f39280d702c6"
+  },
+  {
+    "name": "025_app_appearance.sql",
+    "checksum": "6ccab052d0f1aad6eb8fe2917fc4f15e1cb12dd1ed1fea20d4131b8eb6baf243"
   }
 ];

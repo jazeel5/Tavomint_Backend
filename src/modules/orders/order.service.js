@@ -1,6 +1,11 @@
 import { prepareMealItems } from './meal-offers.js';
 import { createHash } from 'node:crypto';
-import { assert, calculateTotals, quantityMilli } from '../../shared/domain.js';
+import {
+  assert,
+  calculateTotals,
+  calculateBillTotals,
+  quantityMilli,
+} from '../../shared/domain.js';
 import { audit } from '../../shared/audit.js';
 import { orderEvent, getOrder } from './orders.repository.js';
 import { getSettings } from '../catalog/catalog.repository.js';
@@ -10,6 +15,8 @@ export const requestHash = (value) =>
     .update(
       JSON.stringify(value, (key, v) =>
         (key === 'variantId' && v == null) ||
+        (key === 'discountType' && v === 'amount') ||
+        (key === 'discountPercentBps' && v === 0) ||
         (['addOnIds', 'comboChoices', 'complimentaryChoices'].includes(key) &&
           Array.isArray(v) &&
           !v.length)
@@ -265,9 +272,14 @@ export async function insertItems(db, orderId, items) {
   return ids;
 }
 
-export async function createOrder(db, v, user, { draftId } = {}) {
+export async function createOrder(
+  db,
+  v,
+  user,
+  { draftId, roundOffEnabled } = {}
+) {
   assert(
-    user.role !== 'waiter' || v.discountCents === 0,
+    user.role !== 'waiter' || (v.discountCents === 0 && !v.discountPercentBps),
     403,
     'A cashier or manager must authorize manual discounts.'
   );
@@ -314,7 +326,7 @@ export async function createOrder(db, v, user, { draftId } = {}) {
     discountCents = v.discountCents;
   if (v.couponCode) {
     assert(
-      v.discountCents === 0,
+      v.discountCents === 0 && v.discountType !== 'percent',
       400,
       'A coupon cannot be combined with a manual discount.'
     );
@@ -326,9 +338,16 @@ export async function createOrder(db, v, user, { draftId } = {}) {
     );
     discountCents = coupon.discountCents;
   }
-  const totals = calculateTotals(items, discountCents, settings.taxRateBps);
+  const discountType = v.discountType || 'amount',
+    discountPercentBps = v.discountPercentBps || 0;
+  const totals = calculateBillTotals(
+    items,
+    { discountCents, discountType, discountPercentBps },
+    settings.taxRateBps,
+    { roundOffEnabled: roundOffEnabled ?? settings.roundOffEnabled ?? true }
+  );
   const { rows } = await db.query(
-    'INSERT INTO orders(type,table_id,customer_id,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,notes,created_by,idempotency_key,request_hash,table_name,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,coupon_code,customer_alternate_phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *',
+    'INSERT INTO orders(type,table_id,customer_id,subtotal_cents,discount_cents,tax_cents,total_cents,tax_rate_bps,notes,created_by,idempotency_key,request_hash,table_name,customer_name,customer_phone,customer_email,customer_address,customer_notes,assigned_to,assigned_to_name,coupon_code,customer_alternate_phone,discount_type,discount_percent_bps,round_off_enabled,round_off_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) RETURNING *',
     [
       v.type,
       v.tableId || null,
@@ -352,6 +371,10 @@ export async function createOrder(db, v, user, { draftId } = {}) {
       assigned?.name || null,
       coupon?.code || null,
       customer.alternatePhone,
+      discountType,
+      discountPercentBps,
+      totals.roundOffEnabled,
+      totals.roundOffCents,
     ]
   );
   const order = rows[0];

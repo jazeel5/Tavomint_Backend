@@ -13,7 +13,7 @@ import {
 } from './order.service.js';
 export const draftsRouter = Router();
 draftsRouter.use(serve);
-const draftSelect = `SELECT d.id,d.label,d.type,d.table_id AS "tableId",d.customer_id AS "customerId",d.assigned_to AS "assignedTo",d.coupon_code AS "couponCode",d.notes,d.discount_cents AS "discountCents",d.items,d.revision,d.status,d.sent_order_id AS "sentOrderId",d.created_by AS "createdById",u.name AS "createdByName",d.created_at AS "createdAt",d.updated_at AS "updatedAt" FROM order_drafts d JOIN users u ON u.id=d.created_by`;
+const draftSelect = `SELECT d.id,d.label,d.type,d.table_id AS "tableId",d.customer_id AS "customerId",d.assigned_to AS "assignedTo",d.coupon_code AS "couponCode",d.notes,d.discount_cents AS "discountCents",d.discount_type AS "discountType",d.discount_percent_bps AS "discountPercentBps",d.items,d.revision,d.status,d.sent_order_id AS "sentOrderId",d.created_by AS "createdById",u.name AS "createdByName",d.created_at AS "createdAt",d.updated_at AS "updatedAt" FROM order_drafts d JOIN users u ON u.id=d.created_by`;
 async function getDraft(db, draftId) {
   const draft = (await db.query(`${draftSelect} WHERE d.id=$1`, [draftId]))
     .rows[0];
@@ -31,12 +31,12 @@ async function lockedDraft(db, draftId) {
 }
 async function validateDraft(db, v, user) {
   assert(
-    user.role !== 'waiter' || v.discountCents === 0,
+    user.role !== 'waiter' || (v.discountCents === 0 && !v.discountPercentBps),
     403,
     'A cashier or manager must authorize manual discounts.'
   );
   assert(
-    !v.couponCode || v.discountCents === 0,
+    !v.couponCode || (v.discountCents === 0 && v.discountType !== 'percent'),
     400,
     'A coupon cannot be combined with a manual discount.'
   );
@@ -156,7 +156,7 @@ draftsRouter.post('/', async (req, res) => {
     }
     const assignedTo = await validateDraft(db, v, req.user);
     const result = await db.query(
-      'INSERT INTO order_drafts(label,type,table_id,customer_id,assigned_to,notes,discount_cents,coupon_code,items,created_by,idempotency_key,request_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id',
+      'INSERT INTO order_drafts(label,type,table_id,customer_id,assigned_to,notes,discount_cents,coupon_code,items,created_by,idempotency_key,request_hash,discount_type,discount_percent_bps) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id',
       [
         v.label,
         v.type,
@@ -170,6 +170,8 @@ draftsRouter.post('/', async (req, res) => {
         req.user.id,
         v.idempotencyKey,
         hash,
+        v.discountType,
+        v.discountPercentBps,
       ]
     );
     await audit(db, req.user.id, 'draft.created', 'draft', result.rows[0].id);
@@ -190,7 +192,7 @@ draftsRouter.put('/:id', async (req, res) => {
     );
     const assignedTo = await validateDraft(db, v, req.user);
     await db.query(
-      'UPDATE order_drafts SET label=$1,type=$2,table_id=$3,customer_id=$4,assigned_to=$5,notes=$6,discount_cents=$7,coupon_code=$8,items=$9,revision=revision+1,updated_at=now() WHERE id=$10',
+      'UPDATE order_drafts SET label=$1,type=$2,table_id=$3,customer_id=$4,assigned_to=$5,notes=$6,discount_cents=$7,coupon_code=$8,items=$9,discount_type=$11,discount_percent_bps=$12,revision=revision+1,updated_at=now() WHERE id=$10',
       [
         v.label,
         v.type,
@@ -202,6 +204,8 @@ draftsRouter.put('/:id', async (req, res) => {
         v.couponCode || null,
         JSON.stringify(v.items),
         draftId,
+        v.discountType,
+        v.discountPercentBps,
       ]
     );
     await audit(db, req.user.id, 'draft.updated', 'draft', draftId);
@@ -243,6 +247,8 @@ draftsRouter.post('/:id/send', async (req, res) => {
       assignedTo: draft.assigned_to,
       notes: draft.notes,
       discountCents: draft.discount_cents,
+      discountType: draft.discount_type,
+      discountPercentBps: draft.discount_percent_bps,
       items: draft.items,
       idempotencyKey: draft.id,
       ...(draft.coupon_code ? { couponCode: draft.coupon_code } : {}),

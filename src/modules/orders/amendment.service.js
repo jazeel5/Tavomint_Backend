@@ -3,12 +3,14 @@ import {
   assert,
   HttpError,
   calculateTotals,
+  calculateBillTotals,
+  manualDiscountCents,
+  orderDiscount,
   quantityMilli,
 } from '../../shared/domain.js';
 import { assertActive, getOrder } from './orders.repository.js';
 import { assertFulfillmentEditable } from '../fulfillment/fulfillment-state.js';
 import { lockBills } from './bill.service.js';
-import { preserveTaxAdjustment } from './bill-math.js';
 import {
   prepareItems,
   consumeStock,
@@ -28,7 +30,7 @@ export function amendmentTotals(
     0,
     order.tax_rate_bps
   ).subtotalCents;
-  let discount = order.discount_cents;
+  let discount = manualDiscountCents(subtotal, orderDiscount(order));
   if (couponTerms) {
     assert(
       subtotal >= couponTerms.minSubtotalCents,
@@ -50,14 +52,21 @@ export function amendmentTotals(
       ? 'The remaining items must cover the redeemed loyalty discount. Cancel and recreate the order if the redemption must be reversed.'
       : 'The remaining items must cover the existing discount. Ask a cashier to adjust the discount before removing these items.'
   );
-  const adjustment = hasRemovals ? 0 : order.tax_adjustment_cents;
-  return {
-    ...preserveTaxAdjustment(
-      calculateTotals(activeItems, discount, order.tax_rate_bps),
-      adjustment
-    ),
-    taxAdjustmentCents: adjustment,
-  };
+  // Percentage discounts are recalculated from the new subtotal, so any tax
+  // residue allocated by a split/merge belongs to the previous calculation.
+  const adjustment =
+    hasRemovals || order.discount_type === 'percent'
+      ? 0
+      : order.tax_adjustment_cents || 0;
+  return calculateBillTotals(
+    activeItems,
+    { discountCents: discount },
+    order.tax_rate_bps,
+    {
+      roundOffEnabled: order.round_off_enabled || false,
+      taxAdjustmentCents: adjustment,
+    }
+  );
 }
 
 async function redeemedCouponTerms(db, order, hasRemovals) {
@@ -296,7 +305,7 @@ export async function amendOrderItems(db, orderId, input, user) {
   await consumeStock(db, orderId, prepared.quantities, user.id);
   // Automatic KOT printing reads the updated bill balance for its payment QR.
   await db.query(
-    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,updated_at=clock_timestamp() WHERE id=$6',
+    'UPDATE orders SET subtotal_cents=$1,discount_cents=$2,tax_cents=$3,total_cents=$4,tax_adjustment_cents=$5,round_off_cents=$7,updated_at=clock_timestamp() WHERE id=$6',
     [
       totals.subtotalCents,
       totals.discountCents,
@@ -304,6 +313,7 @@ export async function amendOrderItems(db, orderId, input, user) {
       totals.totalCents,
       totals.taxAdjustmentCents,
       orderId,
+      totals.roundOffCents,
     ]
   );
   let ticket = null;
@@ -376,6 +386,7 @@ export async function amendOrderItems(db, orderId, input, user) {
       discountCents: order.discount_cents,
       taxCents: order.tax_cents,
       totalCents: order.total_cents,
+      roundOffCents: order.round_off_cents || 0,
     },
     after: totals,
   });

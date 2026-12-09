@@ -493,7 +493,7 @@ catalogRouter.put('/settings', roles('admin'), async (req, res) => {
   const v = parse(schemas.settings, req.body);
   const result = await transaction(async (db) => {
     await db.query(
-      'UPDATE settings SET restaurant_name=$1,address=$2,phone=$3,gst_number=$4,currency=$5,tax_rate_bps=$6',
+      'UPDATE settings SET restaurant_name=$1,address=$2,phone=$3,gst_number=$4,currency=$5,tax_rate_bps=$6,round_off_enabled=COALESCE($7,round_off_enabled)',
       [
         v.restaurantName,
         v.address,
@@ -501,6 +501,7 @@ catalogRouter.put('/settings', roles('admin'), async (req, res) => {
         v.gstNumber,
         v.currency,
         v.taxRateBps,
+        v.roundOffEnabled ?? null,
       ]
     );
     await audit(db, req.user.id, 'settings.updated', 'settings', 'restaurant');

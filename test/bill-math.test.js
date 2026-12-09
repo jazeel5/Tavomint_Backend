@@ -75,6 +75,10 @@ test('merging preserves existing rounded tax and rejects different tax-rate bill
     taxCents: 2,
     totalCents: 22,
     taxAdjustmentCents: 1,
+    discountType: 'amount',
+    discountPercentBps: 0,
+    roundOffCents: 0,
+    roundOffEnabled: false,
   });
   assert.throws(
     () => combineBillFinancials([first, { ...first, tax_rate_bps: 1800 }]),
