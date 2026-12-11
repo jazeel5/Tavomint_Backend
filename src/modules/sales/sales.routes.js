@@ -4,6 +4,7 @@ import { operate } from '../auth/auth.js';
 import { pool } from '../../db/pool.js';
 import { reportDates, csvCell } from '../cash/cash.routes.js';
 import { id } from '../../shared/validation.js';
+import { portionSalesReport, portionSalesCsv } from './portion-sales.js';
 
 export const salesRouter = Router();
 
@@ -201,4 +202,20 @@ salesRouter.get('/reports/sales-items.csv', operate, async (req, res) => {
       `attachment; filename="tavomint-item-sales-${filters.from}-${filters.to}.csv"`
     )
     .send(salesCsv(report.items));
+});
+
+salesRouter.get('/reports/portion-sales', operate, async (req, res) => {
+  res.json(await portionSalesReport(pool, salesFilters(req.query)));
+});
+
+salesRouter.get('/reports/portion-sales.csv', operate, async (req, res) => {
+  const filters = salesFilters(req.query);
+  const report = await portionSalesReport(pool, filters, { allRows: true });
+  res
+    .set('Content-Type', 'text/csv; charset=utf-8')
+    .set(
+      'Content-Disposition',
+      `attachment; filename="tavomint-portion-sales-${filters.from}-${filters.to}.csv"`
+    )
+    .send(portionSalesCsv(report.items));
 });

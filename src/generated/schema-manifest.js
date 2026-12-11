@@ -105,5 +105,9 @@ export default [
   {
     "name": "026_roles_permissions.sql",
     "checksum": "0ec5f36be4aabe61de5edf2bda2da1dcc68eadb35a1aa3916b500adf08859f33"
+  },
+  {
+    "name": "027_companies.sql",
+    "checksum": "e865aab0053b5f6fd018077c667eef6cea072e534645a049fd7e6099bfbed62d"
   }
 ];

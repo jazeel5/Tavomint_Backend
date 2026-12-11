@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readConfig, stateDirectory } from './config.js';
+import { readConfig, stateDirectory, agentProfile } from './config.js';
+import { assertProfileDirectory } from './profile-state.js';
 import { CloudClient, CloudError } from './cloud.js';
 import { Journal } from './journal.js';
 import { ReceiptRenderer } from './render.js';
@@ -27,7 +28,9 @@ function requestStop() {
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, requestStop);
 try {
   const config = readConfig();
-  journal = await new Journal(config.stateDir).initialize();
+  journal = await new Journal(config.stateDir, {
+    profile: config.profile,
+  }).initialize();
   // Only the journal owner writes the rotating log and runtime status.
   if (background) {
     const write = createFileLogger(config.stateDir);
@@ -106,9 +109,10 @@ try {
       ? 'Another print service is running. After a crash, wait 60 seconds before restarting.'
       : error.message;
   console.error(message);
-  if (background && !restoreLogging) {
+  if (background && !restoreLogging && error.code !== 'ELOCKED') {
     try {
       const directory = stateDirectory();
+      assertProfileDirectory(directory, agentProfile());
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeRuntimeFile(path.join(directory, 'startup-error.json'), {
         pid: process.pid,

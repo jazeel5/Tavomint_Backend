@@ -58,27 +58,73 @@ export function compareSchema(manifest, applied) {
   };
 }
 
-export async function inspectSchema(db, manifest) {
+export function validateCompanySchema(schema = 'public') {
+  if (
+    typeof schema !== 'string' ||
+    !/^(public|company_[0-9a-f]{32})$/.test(schema)
+  )
+    throw new Error('Invalid company schema for database verification.');
+  return schema;
+}
+
+export async function activeCompanySchemas(db) {
+  const registry = (
+    await db.query(
+      "SELECT to_regclass('tavomint_control.companies') AS registry"
+    )
+  ).rows[0]?.registry;
+  if (!registry) return ['public'];
+  const { rows } = await db.query(
+    'SELECT schema_name FROM tavomint_control.companies WHERE active ORDER BY schema_name'
+  );
+  return [
+    'public',
+    ...new Set(
+      rows
+        .map(({ schema_name }) => validateCompanySchema(schema_name))
+        .filter((schema) => schema !== 'public')
+    ),
+  ];
+}
+
+export async function inspectSchema(db, manifest, { schema = 'public' } = {}) {
   // Validate the manifest before connecting to data; an empty list must never
   // accidentally approve a release whose migration files were not bundled.
   compareSchema(manifest, []);
+  validateCompanySchema(schema);
   const ledger = (
-    await db.query("SELECT to_regclass('public.schema_migrations') AS ledger")
+    await db.query('SELECT to_regclass($1) AS ledger', [
+      `${schema}.schema_migrations`,
+    ])
   ).rows[0]?.ledger;
   const applied = ledger
     ? (
         await db.query(
-          'SELECT name,checksum FROM public.schema_migrations ORDER BY name'
+          `SELECT name,checksum FROM ${schema}.schema_migrations ORDER BY name`
         )
       ).rows
     : [];
   return compareSchema(manifest, applied);
 }
 
-export async function assertSchemaCurrent(db, manifest) {
-  const state = await inspectSchema(db, manifest);
-  if (!state.ready) throw new SchemaMismatchError(state);
+export async function assertSchemaCurrent(db, manifest, options = {}) {
+  const state = await inspectSchema(db, manifest, options);
+  if (!state.ready) {
+    const error = new SchemaMismatchError(state);
+    error.schema = options.schema || 'public';
+    throw error;
+  }
   return state;
+}
+
+export async function checkAllCompanySchemas(db, manifest) {
+  // Always establish the shared registry's release first. A missing ledger in
+  // any company must fail, even when public is fully migrated.
+  const state = await assertSchemaCurrent(db, manifest);
+  const schemas = await activeCompanySchemas(db);
+  for (const schema of schemas.filter((name) => name !== 'public'))
+    await assertSchemaCurrent(db, manifest, { schema });
+  return { ...state, companyCount: schemas.length };
 }
 
 export function maintenanceErrorMessage(error) {

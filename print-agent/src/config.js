@@ -17,12 +17,36 @@ function port(value, name) {
   return number;
 }
 export function stateDirectory(env = process.env) {
-  return path.resolve(
-    env.PRINT_AGENT_STATE_DIR ||
-      (env.LOCALAPPDATA
-        ? path.join(env.LOCALAPPDATA, 'Tavomint', 'PrintAgent')
-        : '.state')
-  );
+  const profile = agentProfile(env);
+  const configured = env.PRINT_AGENT_STATE_DIR?.trim();
+  const defaultDirectory = env.LOCALAPPDATA
+    ? path.join(env.LOCALAPPDATA, 'Tavomint', 'PrintAgent')
+    : '.state';
+  if (
+    profile &&
+    (!configured ||
+      !path.isAbsolute(configured) ||
+      /^[/\\]{2}/.test(configured) ||
+      /%[^%]+%/.test(configured) ||
+      path.resolve(configured).toLowerCase() ===
+        path.resolve(defaultDirectory).toLowerCase())
+  )
+    throw new Error(
+      'A named PRINT_AGENT_PROFILE requires its own absolute local PRINT_AGENT_STATE_DIR, separate from the default journal. Use a different folder for each company; do not use a network share or unexpanded environment variables.'
+    );
+  return path.resolve(configured || defaultDirectory);
+}
+export function agentProfile(env = process.env) {
+  const profile = env.PRINT_AGENT_PROFILE?.trim() || '';
+  if (profile && !/^[a-z][a-z0-9-]{0,31}$/.test(profile))
+    throw new Error(
+      'PRINT_AGENT_PROFILE must start with a lowercase letter and use only lowercase letters, numbers or hyphens, up to 32 characters.'
+    );
+  return profile;
+}
+export function startupEntryName(env = process.env) {
+  const profile = agentProfile(env);
+  return `TavomintPrintAgent${profile ? `-${profile}` : ''}`;
 }
 export function readConfig(env = process.env) {
   let api;
@@ -113,6 +137,7 @@ export function readConfig(env = process.env) {
     api: api.href.replace(/\/$/, ''),
     token,
     printers,
+    profile: agentProfile(env),
     stateDir: stateDirectory(env),
     pollMs: 5000,
   };

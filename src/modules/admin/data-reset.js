@@ -107,7 +107,9 @@ export function assertResetClassification(tables) {
 }
 export async function readResetCounts(db) {
   const tables = (
-    await db.query("SELECT tablename FROM pg_tables WHERE schemaname='public'")
+    await db.query(
+      'SELECT tablename FROM pg_tables WHERE schemaname=current_schema()'
+    )
   ).rows.map((row) => row.tablename);
   assertResetClassification(tables);
   const counts = await db.query(

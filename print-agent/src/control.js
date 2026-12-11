@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import lockfile from 'proper-lockfile';
-import { readConfig, stateDirectory } from './config.js';
+import {
+  readConfig,
+  stateDirectory,
+  agentProfile,
+  startupEntryName,
+} from './config.js';
+import { assertProfileDirectory } from './profile-state.js';
 import {
   readRuntime,
   runtimeIsActive,
@@ -15,11 +21,22 @@ import {
 try {
   if (existsSync('.env')) process.loadEnvFile('.env');
   const directory = stateDirectory();
+  const profile = agentProfile();
+  assertProfileDirectory(directory, profile);
   const logPath = path.join(directory, 'agent.log');
   const command = process.argv[2];
   const locked = async () =>
     existsSync(directory) && lockfile.check(directory, { stale: 60000 });
-  if (command === 'check') {
+  if (command === 'identity') {
+    // Safe setup metadata only. Never return the API token or printer config.
+    console.log(
+      JSON.stringify({
+        profile,
+        stateDir: directory,
+        startupEntry: startupEntryName(),
+      })
+    );
+  } else if (command === 'check') {
     readConfig();
     if (await locked()) {
       console.log(
@@ -32,6 +49,7 @@ try {
       process.exitCode = 2;
     }
   } else if (command === 'status') {
+    if (profile) console.log(`Print profile: ${profile}.`);
     const value = readRuntime(directory);
     console.log(
       runtimeIsActive(value)
@@ -122,7 +140,7 @@ try {
       'Confirm Connected in Tavomint. Use .\\Stop.ps1 to stop safely.'
     );
   } else {
-    throw new Error('Expected check, status, stop or wait.');
+    throw new Error('Expected identity, check, status, stop or wait.');
   }
 } catch (error) {
   console.error(error.message);

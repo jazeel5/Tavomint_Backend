@@ -2,6 +2,7 @@ import { mkdir, open, readFile, rename, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import lockfile from 'proper-lockfile';
+import { assertProfileDirectory } from './profile-state.js';
 
 // Each transition is fsynced before atomic replacement. We never delete acknowledged
 // IDs: these small tombstones stop an unexpected duplicate claim being printed twice.
@@ -25,8 +26,9 @@ async function durableWrite(file, value) {
   }
 }
 export class Journal {
-  constructor(directory) {
+  constructor(directory, { profile = '' } = {}) {
     this.directory = directory;
+    this.profile = profile;
     this.pending = new Map();
   }
   async initialize() {
@@ -45,6 +47,10 @@ export class Journal {
       },
     });
     try {
+      if (!assertProfileDirectory(this.directory, this.profile))
+        await durableWrite(path.join(this.directory, 'profile.json'), {
+          profile: this.profile,
+        });
       const instancePath = path.join(this.directory, 'instance.json');
       try {
         this.instanceId = JSON.parse(

@@ -1,8 +1,9 @@
+import { companySummary } from '../companies/company-middleware.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
-import { pool, transaction } from '../../db/pool.js';
+import { rawPool, pool, transaction } from '../../db/pool.js';
 import { assert } from '../../shared/domain.js';
 import { schemas, parse } from '../../shared/validation.js';
 import { publicUser, audit } from '../../shared/audit.js';
@@ -61,9 +62,51 @@ export async function requireAuth(req, res, next) {
     401,
     'Your session expired. Please sign in again.'
   );
-  req.user = publicUser(rows[0]);
+  let owner;
+  if (req.session.ownerUserId) {
+    owner = (
+      await rawPool.query('SELECT * FROM public.users WHERE id=$1', [
+        req.session.ownerUserId,
+      ])
+    ).rows[0];
+    assert(
+      owner?.active &&
+        owner.role === 'admin' &&
+        owner.session_version === req.session.ownerSessionVersion,
+      401,
+      'Your owner session expired. Sign in again.'
+    );
+    if (!req.company.isDefault) {
+      const member = await rawPool.query(
+        'SELECT 1 FROM tavomint_control.owner_memberships WHERE owner_user_id=$1 AND company_id=$2 AND local_user_id=$3',
+        [owner.id, req.company.id, rows[0].id]
+      );
+      assert(
+        member.rowCount,
+        401,
+        'Your company access expired. Sign in again.'
+      );
+    } else
+      assert(
+        owner.id === rows[0].id,
+        401,
+        'Your owner session expired. Sign in again.'
+      );
+  } else if (req.company.isDefault && rows[0].role === 'admin') owner = rows[0];
+  req.owner = owner;
+  req.user = {
+    ...publicUser(rows[0]),
+    company: companySummary(req.company),
+    isOwner: Boolean(owner),
+  };
   staffRequestContext.run(
-    { userId: req.user.id, sessionVersion: req.session.sessionVersion },
+    {
+      userId: req.user.id,
+      sessionVersion: req.session.sessionVersion,
+      ...(owner
+        ? { ownerId: owner.id, ownerVersion: owner.session_version }
+        : {}),
+    },
     next
   );
 }
@@ -121,12 +164,24 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
   );
   assert(valid && user?.active, 401, 'Email or password is incorrect.');
   await regenerate(req);
+  req.session.companyId = req.company.id;
   req.session.userId = user.id;
+  if (req.company.isDefault && user.role === 'admin') {
+    req.session.ownerUserId = user.id;
+    req.session.ownerSessionVersion = user.session_version;
+  }
   req.session.sessionVersion = user.session_version;
   const token = csrfToken(req);
   await saveSession(req);
   await audit(pool, user.id, 'auth.login', 'user', user.id);
-  res.json({ user: publicUser(user), csrfToken: token });
+  res.json({
+    user: {
+      ...publicUser(user),
+      company: companySummary(req.company),
+      isOwner: req.company.isDefault && user.role === 'admin',
+    },
+    csrfToken: token,
+  });
 });
 authRouter.get('/me', requireAuth, (req, res) =>
   res.json({ user: req.user, csrfToken: csrfToken(req) })
@@ -145,6 +200,22 @@ authRouter.post('/logout', async (req, res) => {
     .json({ ok: true });
 });
 authRouter.post('/password', requireAuth, async (req, res) => {
+  assert(
+    !req.user.isOwner || req.company.isDefault,
+    400,
+    'Switch to the main company to change your owner password.'
+  );
+  if (!req.company.isDefault) {
+    const mirror = await rawPool.query(
+      'SELECT 1 FROM tavomint_control.owner_memberships WHERE company_id=$1 AND local_user_id=$2',
+      [req.company.id, req.user.id]
+    );
+    assert(
+      !mirror.rowCount,
+      400,
+      'The owner account is managed from the main company.'
+    );
+  }
   const input = parse(schemas.password, req.body);
   const newHash = await bcrypt.hash(input.newPassword, 12);
   const version = await transaction(async (db) => {
@@ -167,13 +238,14 @@ authRouter.post('/password', requireAuth, async (req, res) => {
       [newHash, req.user.id]
     );
     await db.query(
-      "DELETE FROM sessions WHERE sess->>'userId'=$1 AND sid<>$2",
+      "DELETE FROM public.sessions WHERE (sess->>'userId'=$1 OR sess->>'ownerUserId'=$1) AND sid<>$2",
       [req.user.id, req.sessionID]
     );
     await audit(db, req.user.id, 'auth.password_changed', 'user', req.user.id);
     return changed.rows[0].session_version;
   });
   req.session.sessionVersion = version;
+  if (req.user.isOwner) req.session.ownerSessionVersion = version;
   await saveSession(req);
   res.json({ ok: true });
 });

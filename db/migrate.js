@@ -5,6 +5,8 @@ import {
   compareSchema,
   SchemaMismatchError,
   maintenanceErrorMessage,
+  activeCompanySchemas,
+  validateCompanySchema,
 } from './schema-state.js';
 export async function migrate({ database, manifest, log = console.log } = {}) {
   database ??= (await import('../src/db/pool.js')).pool;
@@ -12,6 +14,7 @@ export async function migrate({ database, manifest, log = console.log } = {}) {
   compareSchema(manifest, []);
   const client = await database.connect();
   const applied = [];
+  const companyApplied = [];
   let brokenConnection;
   try {
     await client.query('BEGIN');
@@ -22,28 +25,55 @@ export async function migrate({ database, manifest, log = console.log } = {}) {
       "SELECT pg_advisory_xact_lock(hashtext('poss-schema-migration'))"
     );
     await client.query(
-      'CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())'
+      "SELECT pg_advisory_xact_lock(hashtext('tavomint-company-provision'))"
     );
-    const rows = (
+    const migrateSchema = async (schema, appliedNames) => {
+      validateCompanySchema(schema);
+      // Explicit scope prevents an absent tenant table from resolving in public.
+      // LOCAL scope is automatically cleared on COMMIT or ROLLBACK.
+      await client.query(`SET LOCAL search_path TO ${schema}, pg_catalog`);
       await client.query(
-        'SELECT name,checksum FROM schema_migrations ORDER BY name'
-      )
-    ).rows;
-    const state = compareSchema(manifest, rows);
-    if (state.mismatched.length) throw new SchemaMismatchError(state);
-    const pending = new Set(state.pending);
-    for (const { name, sql, checksum } of manifest) {
-      if (!pending.has(name)) continue;
-      await client.query(sql);
-      await client.query(
-        'INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',
-        [name, checksum]
+        `CREATE TABLE IF NOT EXISTS ${schema}.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`
       );
-      applied.push(name);
+      const rows = (
+        await client.query(
+          `SELECT name,checksum FROM ${schema}.schema_migrations ORDER BY name`
+        )
+      ).rows;
+      const state = compareSchema(manifest, rows);
+      if (state.mismatched.length) throw new SchemaMismatchError(state);
+      const pending = new Set(state.pending);
+      for (const { name, sql, checksum } of manifest) {
+        if (!pending.has(name)) continue;
+        // 027 owns the shared registry, not a restaurant's business schema.
+        // Its checksum still establishes tenant compatibility for this release.
+        if (schema === 'public' || name !== '027_companies.sql')
+          await client.query(sql);
+        await client.query(
+          `INSERT INTO ${schema}.schema_migrations(name,checksum) VALUES($1,$2)`,
+          [name, checksum]
+        );
+        appliedNames.push(name);
+      }
+    };
+    await migrateSchema('public', applied);
+    const schemas = await activeCompanySchemas(client);
+    for (const schema of schemas.filter((name) => name !== 'public')) {
+      const names = [];
+      await migrateSchema(schema, names);
+      companyApplied.push({ schema, applied: names });
     }
     await client.query('COMMIT');
     for (const name of applied) log(`Applied ${name}`);
-    return { applied, expectedCount: manifest.length };
+    for (const company of companyApplied)
+      for (const name of company.applied)
+        log(`Applied ${name} in ${company.schema}`);
+    return {
+      applied,
+      companyApplied,
+      companyCount: schemas.length,
+      expectedCount: manifest.length,
+    };
   } catch (error) {
     try {
       await client.query('ROLLBACK');

@@ -9,6 +9,7 @@ import {
   rm,
 } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -36,7 +37,7 @@ async function until(predicate, timeout = 8000) {
   }
   throw new Error('Timed out waiting for test agent.');
 }
-async function fixture(t, handler) {
+async function fixture(t, handler, profile = '') {
   const directory = await mkdtemp(path.join(tmpdir(), 'Tavomint & print-'));
   const server = createServer(handler);
   await new Promise((resolve, reject) => {
@@ -50,6 +51,7 @@ async function fixture(t, handler) {
     ALLOW_INSECURE_LOCAL_API: 'true',
     PRINT_AGENT_TOKEN: 'test-only-not-a-service-key-'.repeat(2),
     PRINT_AGENT_STATE_DIR: state,
+    PRINT_AGENT_PROFILE: profile,
     KOT_PRINTER_HOST: '192.168.1.50',
     KOT_PRINTER_PORT: '9100',
     BILL_PRINTER_HOST: '192.168.1.51',
@@ -61,7 +63,14 @@ async function fixture(t, handler) {
   await cp(path.join(root, 'src'), path.join(directory, 'src'), {
     recursive: true,
   });
-  for (const name of ['package.json', 'Start.ps1', 'Status.ps1', 'Stop.ps1'])
+  for (const name of [
+    'package.json',
+    'Start.ps1',
+    'Status.ps1',
+    'Stop.ps1',
+    'Install-Startup.ps1',
+    'Remove-Startup.ps1',
+  ])
     await cp(path.join(root, name), path.join(directory, name));
   await writeFile(
     path.join(directory, '.env'),
@@ -225,6 +234,108 @@ test('background agent keeps one worker, persists logs, and finishes an in-fligh
   assert.equal((await saved.get('preserved')).status, 'sent');
   await saved.close();
   assert.equal((await f.control('check')).stdout, '');
+});
+
+test('company profiles run independently and a wrong state path cannot inspect or stop another company', async (t) => {
+  const emptyCloud = (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{"job":null}');
+  };
+  const suffix = randomUUID().slice(0, 8);
+  const food = await fixture(t, emptyCloud, `test-food-${suffix}`);
+  const juice = await fixture(t, emptyCloud, `test-juice-${suffix}`);
+  await food.start();
+  await juice.start();
+  assert.notEqual(readRuntime(food.state).pid, readRuntime(juice.state).pid);
+  const foodIdentity = JSON.parse((await food.control('identity')).stdout);
+  const juiceIdentity = JSON.parse((await juice.control('identity')).stdout);
+  assert.notEqual(foodIdentity.startupEntry, juiceIdentity.startupEntry);
+  assert.equal(foodIdentity.stateDir, food.state);
+  for (const command of ['status', 'stop', 'check', 'identity'])
+    await assert.rejects(
+      exec(process.execPath, ['src/control.js', command], {
+        cwd: juice.directory,
+        env: { ...juice.env, PRINT_AGENT_STATE_DIR: food.state },
+      }),
+      (error) =>
+        error.code === 1 && /different print-agent profile/.test(error.stderr)
+    );
+  assert.equal(readRuntime(food.state).status, 'running');
+  assert.equal(readRuntime(juice.state).status, 'running');
+  await food.control('stop');
+  assert.equal(readRuntime(food.state).status, 'stopped');
+  assert.equal(readRuntime(juice.state).status, 'running');
+  assert.match(
+    (await juice.control('status')).stdout,
+    new RegExp(juice.env.PRINT_AGENT_PROFILE)
+  );
+  await food.start();
+  assert.equal(readRuntime(food.state).status, 'running');
+  await food.control('stop');
+  await juice.control('stop');
+
+  // Only on a disposable Windows CI runner: install two uniquely named startup
+  // entries, verify ownership and remove them. Never touch an installed profile.
+  if (process.platform === 'win32' && process.env.CI === 'true') {
+    const runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    const ps = (command) =>
+      exec('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        command,
+      ]);
+    const launchScript = (f, name, env = f.env) =>
+      exec(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'RemoteSigned',
+          '-File',
+          path.join(f.directory, name),
+        ],
+        { cwd: f.directory, env }
+      );
+    const readEntry = (name) =>
+      ps(
+        `Get-ItemPropertyValue -Path '${runKey}' -Name '${name}' -ErrorAction Stop`
+      );
+    t.after(async () => {
+      for (const name of [
+        foodIdentity.startupEntry,
+        juiceIdentity.startupEntry,
+      ])
+        await ps(
+          `Remove-ItemProperty -Path '${runKey}' -Name '${name}' -ErrorAction SilentlyContinue`
+        );
+    });
+    await launchScript(food, 'Install-Startup.ps1');
+    await launchScript(juice, 'Install-Startup.ps1');
+    assert.ok(
+      (await readEntry(foodIdentity.startupEntry)).stdout.includes(
+        food.directory
+      )
+    );
+    const juiceCommand = (await readEntry(juiceIdentity.startupEntry)).stdout;
+    assert.ok(juiceCommand.includes(juice.directory));
+    await assert.rejects(
+      launchScript(juice, 'Install-Startup.ps1', {
+        ...juice.env,
+        PRINT_AGENT_PROFILE: food.env.PRINT_AGENT_PROFILE,
+        PRINT_AGENT_STATE_DIR: path.join(juice.directory, 'unused-state'),
+      }),
+      /already has startup installed/
+    );
+    await launchScript(food, 'Remove-Startup.ps1');
+    await assert.rejects(readEntry(foodIdentity.startupEntry));
+    assert.equal(
+      (await readEntry(juiceIdentity.startupEntry)).stdout,
+      juiceCommand
+    );
+    await launchScript(juice, 'Remove-Startup.ps1');
+  }
 });
 
 test('a hidden fatal error is visible in status/logs and stops instead of restarting', async (t) => {

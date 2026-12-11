@@ -116,7 +116,7 @@ accessRouter.put('/:id', async (req, res) => {
         [current.key]
       );
       await db.query(
-        "DELETE FROM sessions WHERE sess->>'userId'=ANY($1::text[])",
+        "DELETE FROM public.sessions WHERE sess->>'userId'=ANY($1::text[])",
         [members.rows.map((r) => r.id)]
       );
       await audit(db, req.user.id, 'role.updated', 'access_role', roleId);

@@ -90,6 +90,64 @@ After changing `.env`, stop and restart the agent. Do not delete its journal.
 Background mode prevents an accidental close from the taskbar; administrators
 can still stop it deliberately using `Stop.ps1` or Windows Task Manager.
 
+## Separate companies on one Windows PC
+
+Each company has its own print connection key, settings and job queue. Run one
+agent installation per company. A profile identifies that installation on the PC;
+the **connection key determines which company's jobs it receives**. The API URL
+stays the same. Kitchen printer keys belong to their company, so both companies
+can have a `kot` printer without mixing their jobs.
+
+1. Keep separate permanent program folders, for example
+   `C:\Tavomint\Food\print-agent` and `C:\Tavomint\Juice\print-agent`.
+   Run `Setup.ps1` in each folder.
+2. Select the correct company in Tavomint, create its connection key in printer
+   settings and paste it into that installation's `.env`. Configure that
+   company's KOT, bill and additional kitchen printer IPs there.
+3. For **new installations**, add a unique stable profile and its own absolute
+   local state path in each `.env`:
+
+   Food company:
+
+   ```dotenv
+   PRINT_AGENT_PROFILE=food
+   PRINT_AGENT_STATE_DIR=C:\TavomintState\Food
+   ```
+
+   Juice company:
+
+   ```dotenv
+   PRINT_AGENT_PROFILE=juice
+   PRINT_AGENT_STATE_DIR=C:\TavomintState\Juice
+   ```
+
+   Profiles start with a lowercase letter, contain lowercase letters, numbers
+   or hyphens, and are at most 32 characters. Named profiles require different
+   state folders. Use full paths: `.env` does not expand `%LOCALAPPDATA%` or other
+   variables. Keep state on the PC's local disk, outside shared or cloud-synced
+   folders. After editing, save and close Notepad so Setup can restrict access
+   to the configured state directory. If you change the state path after setup,
+   rerun Setup before starting.
+
+4. Run `Start.ps1`, then `Install-Startup.ps1` **from each company's folder**.
+   The entries `TavomintPrintAgent-food` and `TavomintPrintAgent-juice` start
+   independently after Windows sign-in, without taskbar windows. Confirm the
+   corresponding service is connected in each company and check a test ticket
+   at each physical printer.
+5. Run `Status.ps1 -Logs`, `Stop.ps1` or `Remove-Startup.ps1` from the relevant
+   folder. They affect only that profile. Removing startup does not stop a
+   running agent. Assign separate physical printers to the agents; one active
+   agent must own each printer to prevent overlapping transmissions.
+
+**For an existing working restaurant agent, leave its profile unset and keep
+its current state folder.** Its `TavomintPrintAgent` startup entry remains
+compatible. Give only the additional company's installation a new named
+profile and new state folder. Do not rename an established profile, change its
+state path, or copy its journal into another company. Its journal preserves
+pending acknowledgements and protection against duplicate printing. An agent
+refuses a state folder already bound to another profile, and startup
+installation refuses to overwrite the same profile from another program folder.
+
 ## Separate KOT printers for multiple kitchens
 
 One Windows PC can send tickets to the food, juice and fast-food printers. Each
@@ -177,7 +235,7 @@ The service sends the receipt directly to the printer, so the browser's A4 print
 | Browser not installed                 | From this folder run `npm run install:browser`, then restart.                                                                                          |
 | Printer still offline after IP change | Update `.env` and restart; reserve the new IP in the router.                                                                                           |
 
-Setup restricts `.env` and the default journal folder to your Windows user and SYSTEM. Do not commit `.env`, share the service key, expose port 9100 to the internet, or put the key in frontend environment variables. Rotate the key in Tavomint if it is exposed.
+Setup restricts `.env` and the configured journal folder to your Windows user and SYSTEM. Do not commit `.env`, share the service key, expose port 9100 to the internet, or put the key in frontend environment variables. Rotate the key in Tavomint if it is exposed.
 
 ## Development and verification
 
@@ -196,6 +254,11 @@ that its Node process has no main window and continues after the launcher exits,
 and verify a second launch cannot start another worker. The Windows print agent
 GitHub Actions workflow runs these tests and checks PowerShell syntax. No real
 printer, service key or production records are used.
+
+Profile tests run two isolated agents concurrently and verify that stopping one
+leaves the other running. A mismatched state path cannot inspect or stop the
+other profile. On Windows CI only, unique temporary startup entries are installed,
+checked and removed; existing startup entries are untouched.
 
 Windows launcher references: [CreateNoWindow](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.createnowindow?view=netframework-4.8.1),
 [user sign-in startup entries](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys).

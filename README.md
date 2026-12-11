@@ -19,6 +19,12 @@ Migration 026 adds [custom roles and editable permissions](ROLES.md). Existing
 staff keep their roles and default access. Apply this migration and deploy the
 backend before the matching Roles & permissions frontend.
 
+Migration 027 adds [independent companies and an owner dashboard](COMPANIES.md).
+Each company has its own menu, staff, kitchens, orders and printer connections.
+The existing restaurant remains the main company. The new
+[Portion sales report](PORTION-SALES.md) converts paid Qtr/Half/Full sales into
+full-equivalent portions using the sizes saved on historical order lines.
+
 ## Discounts, round-off and appearance
 
 Migration 024 adds manual percentage discounts and saved rounding policies.
@@ -77,7 +83,8 @@ npm run dev
 
 The default API address is `http://127.0.0.1:4000/api`.
 `GET /api/health` checks database connectivity and every migration expected by
-this release. A successful response includes `schema: "ready"`.
+this release in the main restaurant and every active company. A successful
+response includes `schema: "ready"`.
 
 For a new development database only, `npm run db:seed` creates sample restaurant
 data and an admin login using `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`.
@@ -100,8 +107,10 @@ proxy. The API can run independently of the frontend files.
 The repository's `vercel.json` uses native Express deployment and runs
 `npm run vercel-build` before Vercel publishes the new backend:
 
-- **Production:** apply pending migrations transactionally, then verify every
-  expected migration filename and checksum. A failure stops the deployment.
+- **Production:** apply pending migrations to the main restaurant and every
+  active company in one transaction, then verify every expected migration
+  filename and checksum in each company. A failure rolls back that transaction
+  and stops the deployment.
 - **Preview, development and custom environments:** only inspect the configured
   database. The build fails if migrations are missing or changed; it never
   migrates a database that might be shared with production. Use a separate
@@ -136,11 +145,14 @@ For the database configured in `.env`, the equivalent commands are
 seed or reset commands as a production upgrade.
 
 After adding a new SQL migration, run `npm run db:manifest` and commit the
-generated `src/generated/schema-manifest.js` with it. The build regenerates this
-static manifest so the deployed API can verify the schema without depending on
-SQL files being present in the function bundle. Unit tests detect a stale
-checked-in manifest. Runtime readiness returns an actionable HTTP 503 before
-normal requests when the database needs an update.
+generated `src/generated/schema-manifest.js` and
+`src/generated/company-migrations.js` with it. The build regenerates these static
+bundles so the deployed API can verify the schema and provision new companies
+without depending on SQL files being present in the function bundle. Unit tests
+detect a stale checked-in manifest. Runtime readiness returns an actionable
+HTTP 503 before normal requests when the selected company's database schema
+needs an update. See [company migration maintenance](COMPANIES.md#deployment-and-migration-maintenance)
+for shared migration handling and complete-database backup requirements.
 
 Keep backups and use migrations compatible with the currently serving release:
 the database migration commits before the new deployment is published. A later

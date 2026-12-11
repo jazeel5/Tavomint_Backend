@@ -34,6 +34,12 @@ export async function writeRuntimeManifest(manifest) {
     recursive: true,
   });
   await writeFile(
+    new URL('../src/generated/company-migrations.js', import.meta.url),
+    '// Generated business schema for new companies. Do not edit.\n// prettier-ignore\nexport default ' +
+      JSON.stringify(manifest.filter((m) => m.name !== '027_companies.sql')) +
+      ';\n'
+  );
+  await writeFile(
     new URL('../src/generated/schema-manifest.js', import.meta.url),
     renderRuntimeManifest(manifest)
   );

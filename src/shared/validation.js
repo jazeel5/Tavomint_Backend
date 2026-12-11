@@ -228,7 +228,18 @@ function validateManualDiscount(value, ctx) {
     });
 }
 export const schemas = {
-  login: z.object({ email, password: existingPassword }).strict(),
+  login: z
+    .object({
+      email,
+      password: existingPassword,
+      companySlug: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(/^[a-z][a-z0-9-]{1,39}$/)
+        .optional(),
+    })
+    .strict(),
   password: z
     .object({ currentPassword: existingPassword, newPassword: password })
     .strict()

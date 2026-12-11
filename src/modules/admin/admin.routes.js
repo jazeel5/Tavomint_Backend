@@ -76,6 +76,17 @@ adminRouter.put('/staff/:id', roles('admin'), async (req, res) => {
         await db.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [userId])
       ).rows[0];
       assert(target, 404, 'Staff member not found.');
+      if (!req.company.isDefault) {
+        const ownerAccount = await db.query(
+          'SELECT 1 FROM tavomint_control.owner_memberships WHERE company_id=$1 AND local_user_id=$2',
+          [req.company.id, userId]
+        );
+        assert(
+          !ownerAccount.rowCount,
+          403,
+          'This owner account is managed from the main company. Company staff cannot change it.'
+        );
+      }
       if (
         target.role === 'admin' &&
         target.active &&
@@ -95,7 +106,7 @@ adminRouter.put('/staff/:id', roles('admin'), async (req, res) => {
         [v.name, v.role, v.active, userId]
       );
       if (!v.active || v.role !== target.role)
-        await db.query("DELETE FROM sessions WHERE sess->>'userId'=$1", [
+        await db.query("DELETE FROM public.sessions WHERE sess->>'userId'=$1", [
           userId,
         ]);
       await audit(db, req.user.id, 'staff.updated', 'user', userId);

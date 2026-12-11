@@ -41,6 +41,7 @@ dataResetRouter.get('/preview', async (req, res) => {
     const review = {
       requestId: randomUUID(),
       userId: req.user.id,
+      companyId: req.company.id,
       sessionVersion: req.session.sessionVersion,
       expiresAt: Date.now() + 5 * 60 * 1000,
       fingerprint: resetFingerprint(counts, await lastReset(db)),
@@ -82,11 +83,13 @@ dataResetRouter.post('/', resetLimiter, async (req, res) => {
       .strict(),
     req.body
   );
-  const user = (
-    await pool.query('SELECT password_hash FROM users WHERE id=$1', [
-      req.user.id,
-    ])
-  ).rows[0];
+  const user =
+    req.owner ||
+    (
+      await pool.query('SELECT password_hash FROM users WHERE id=$1', [
+        req.user.id,
+      ])
+    ).rows[0];
   assert(
     user && (await bcrypt.compare(v.currentPassword, user.password_hash)),
     400,
@@ -97,9 +100,10 @@ dataResetRouter.post('/', resetLimiter, async (req, res) => {
       // The exclusive reset lock waits for existing business transactions. Future
       // transactions wait here, then reject old sessions before changing anything.
       const current = (
-        await db.query('SELECT role,password_hash FROM users WHERE id=$1', [
-          req.user.id,
-        ])
+        await db.query(
+          `SELECT role,password_hash FROM ${req.owner ? 'public.' : ''}users WHERE id=$1`,
+          [req.owner?.id || req.user.id]
+        )
       ).rows[0];
       assert(
         current?.role === 'admin' &&
@@ -133,7 +137,7 @@ dataResetRouter.post('/', resetLimiter, async (req, res) => {
         req.session.sessionVersion
       );
       assert(
-        review.requestId === v.requestId,
+        review.requestId === v.requestId && review.companyId === req.company.id,
         400,
         'Open a new deletion review before continuing.'
       );
@@ -165,7 +169,10 @@ dataResetRouter.post('/', resetLimiter, async (req, res) => {
         THEN attendance_end_on ELSE NULL END,
       revision=revision+1,updated_at=now()`);
       await db.query('UPDATE users SET session_version=session_version+1');
-      await db.query('DELETE FROM sessions');
+      await db.query(
+        "DELETE FROM public.sessions WHERE sess->>'companyId'=$1 OR ($2 AND sess->>'companyId' IS NULL)",
+        [req.company.id, req.company.isDefault]
+      );
       const receipt = (
         await db.query(
           'INSERT INTO data_resets(id,actor_id,counts) VALUES($1,$2,$3) RETURNING created_at',

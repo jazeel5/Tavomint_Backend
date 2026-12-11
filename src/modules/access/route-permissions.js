@@ -2,6 +2,12 @@ import { assert } from '../../shared/domain.js';
 import { hasAnyPermission } from './permissions.js';
 // Explicit method/template policies: new staff routes must be classified. [] is authenticated workspace metadata only.
 export const routePermissions = {
+  'GET /companies': ['@admin'],
+  'POST /companies': ['@admin'],
+  'GET /companies/overview': ['@admin'],
+  'POST /companies/:id/select': ['@admin'],
+  'GET /reports/portion-sales': ['reports.view'],
+  'GET /reports/portion-sales.csv': ['reports.view'],
   'PUT /appearance': ['settings.manage'],
   'GET /attendance': ['employees.manage'],
   'GET /audit': ['@admin'],

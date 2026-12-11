@@ -7,14 +7,18 @@ import { errorHandler } from './middleware/error-handler.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { config, validateConfig } from './config/env.js';
-import { pool } from './db/pool.js';
-import { createSchemaReadiness } from './db/readiness.js';
+import { rawPool } from './db/pool.js';
+import { companyMiddleware } from './modules/companies/company-middleware.js';
+import {
+  checkAllCompanySchemas,
+  createSchemaReadiness,
+} from './db/readiness.js';
 import schemaManifest from './generated/schema-manifest.js';
 import { apiRouter } from './routes.js';
 import { printAgentRouter } from './modules/printing/printing.routes.js';
 validateConfig();
 const checkSchema = createSchemaReadiness({
-  db: pool,
+  db: rawPool,
   manifest: schemaManifest,
 });
 export const app = express();
@@ -26,7 +30,7 @@ app.use(
 app.use(express.json({ limit: '256kb' }));
 app.get('/api/health', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  await checkSchema({ fresh: true });
+  await checkAllCompanySchemas(rawPool, schemaManifest);
   res.json({ ok: true, database: 'connected', schema: 'ready' });
 });
 app.use(
@@ -46,10 +50,11 @@ app.use('/api', async (req, res, next) => {
   await checkSchema();
   next();
 });
-app.use('/api/print-agent', printAgentRouter);
+
 const PgSession = connectPgSimple(session);
 export const sessionStore = new PgSession({
-  pool,
+  pool: rawPool,
+  schemaName: 'public',
   tableName: 'sessions',
   createTableIfMissing: false,
   pruneSessionInterval: 60 * 15,
@@ -74,6 +79,8 @@ app.use(
     },
   })
 );
+app.use('/api', companyMiddleware);
+app.use('/api/print-agent', printAgentRouter);
 app.use('/api', apiRouter);
 const clientDir = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 if (existsSync(`${clientDir}/index.html`)) {

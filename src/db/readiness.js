@@ -1,4 +1,8 @@
-import { assertSchemaCurrent } from '../../db/schema-state.js';
+import {
+  assertSchemaCurrent,
+  validateCompanySchema,
+} from '../../db/schema-state.js';
+export { checkAllCompanySchemas } from '../../db/schema-state.js';
 
 // Check once per warm API instance, and share work when requests arrive together.
 // Health probes bypass the successful-result cache. Failed checks are never
@@ -8,7 +12,9 @@ export function createSchemaReadiness({
   manifest,
   cacheMs = 30_000,
   now = Date.now,
+  schema = 'public',
 }) {
+  validateCompanySchema(schema);
   let readyUntil = 0;
   let readyState;
   let inFlight;
@@ -20,7 +26,7 @@ export function createSchemaReadiness({
 
     readyUntil = 0;
     inFlight = Promise.resolve()
-      .then(() => assertSchemaCurrent(db, manifest))
+      .then(() => assertSchemaCurrent(db, manifest, { schema }))
       .then((state) => {
         readyState = state;
         readyUntil = now() + cacheMs;

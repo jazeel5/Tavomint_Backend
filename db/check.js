@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { loadMigrationManifest } from './migration-manifest.js';
 import {
-  assertSchemaCurrent,
+  checkAllCompanySchemas,
   maintenanceErrorMessage,
 } from './schema-state.js';
 
@@ -11,7 +11,7 @@ export async function checkDatabaseSchema(pool, manifest) {
   let brokenConnection;
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const state = await assertSchemaCurrent(client, manifest);
+    const state = await checkAllCompanySchemas(client, manifest);
     await client.query('COMMIT');
     return state;
   } catch (error) {
@@ -36,7 +36,7 @@ if (
     ({ pool } = await import('../src/db/pool.js'));
     const state = await checkDatabaseSchema(pool, manifest);
     console.log(
-      `Database schema ready: ${state.expectedCount} expected migrations verified. No changes made.`
+      `Database schema ready: ${state.expectedCount} expected migrations verified in ${state.companyCount} companies. No changes made.`
     );
   } catch (error) {
     console.error(maintenanceErrorMessage(error));

@@ -1,3 +1,4 @@
+import { companyRouter } from './modules/companies/company.routes.js';
 import { Router } from 'express';
 import { accessRouter } from './modules/access/access.routes.js';
 import { protectRoutes } from './modules/access/route-permissions.js';
@@ -44,6 +45,7 @@ apiRouter.use('/auth', authRouter);
 // Every staff route below this boundary requires a current, active session.
 apiRouter.use(requireAuth);
 export const staffRouteGroups = [
+  { name: 'companies', path: '/companies', router: companyRouter },
   { name: 'roles and permissions', path: '/roles', router: accessRouter },
   {
     name: 'appearance settings',

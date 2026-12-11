@@ -106,7 +106,7 @@ test('health and API routes reject an outdated schema before sessions and recove
     'readiness-test-secret-that-is-at-least-32-characters';
   process.env.CLIENT_ORIGIN = 'http://127.0.0.1:5173';
   process.env.NODE_ENV = 'test';
-  const [{ app, sessionStore }, { pool }, { default: expected }] =
+  const [{ app, sessionStore }, { pool, rawPool }, { default: expected }] =
     await Promise.all([
       import('../src/app.js'),
       import('../src/db/pool.js'),
@@ -114,12 +114,31 @@ test('health and API routes reject an outdated schema before sessions and recove
     ]);
   t.mock.method(console, 'error', () => {});
   let applied = expected.slice(0, -1);
-  t.mock.method(pool, 'query', async (sql) => {
+  const query = async (sql) => {
+    if (sql.includes('AS registry'))
+      return { rows: [{ registry: 'tavomint_control.companies' }] };
     if (sql.includes('to_regclass'))
       return { rows: [{ ledger: 'schema_migrations' }] };
     if (sql.includes('FROM public.schema_migrations')) return { rows: applied };
+    if (sql.startsWith('SELECT schema_name'))
+      return { rows: [{ schema_name: 'public' }] };
+    if (sql.includes('FROM tavomint_control.companies'))
+      return {
+        rows: [
+          {
+            id: '00000000-0000-4000-8000-000000000001',
+            name: 'Test restaurant',
+            slug: 'main',
+            schemaName: 'public',
+            isDefault: true,
+            active: true,
+          },
+        ],
+      };
     assert.fail(`Unexpected database query: ${sql}`);
-  });
+  };
+  t.mock.method(pool, 'query', query);
+  t.mock.method(rawPool, 'query', query);
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {
     await new Promise((resolve, reject) =>
