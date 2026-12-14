@@ -60,6 +60,7 @@ export const printVisibilityDefaults = Object.freeze({
   showCustomerEmail: true,
   showKitchen: true,
   showChangeNotice: true,
+  showChangeReason: true,
   showItemChangeLabels: true,
   showCancellationReason: true,
   showPreviousKot: true,

@@ -61,6 +61,75 @@ const html = (kind, document, profile = {}, extra = {}) =>
   });
 const content = (value) => value.match(/<main\b[^>]*>([^]*)<\/main>/)[1];
 
+test('edited KOT reasons have their own escaped, persistent visibility control', () => {
+  const document = {
+    ...ticket,
+    changeNotice: true,
+    changeReason: 'Guest changed <meal> & quantity',
+    changeItems: [
+      {
+        name: 'Old meal',
+        quantity: 1,
+        changeAction: 'remove',
+        voidReason: 'Item removed',
+      },
+      { name: 'New meal', quantity: 2, changeAction: 'add' },
+    ],
+  };
+  const visible = content(
+    html('kot', document, {
+      showNotes: false,
+      showCancellationReason: false,
+      showChangeNotice: false,
+    })
+  );
+  assert.match(
+    visible,
+    /Edit reason: Guest changed &lt;meal&gt; &amp; quantity/
+  );
+  assert.equal((visible.match(/Edit reason:/g) || []).length, 1);
+  assert.doesNotMatch(visible, /Item removed|UPDATED KOT/);
+  const hidden = content(html('kot', document, { showChangeReason: false }));
+  assert.doesNotMatch(hidden, /Edit reason:|Guest changed/);
+  assert.match(hidden, /Item removed/);
+  assert.doesNotMatch(
+    content(html('receipt', { ...bill, ...document })),
+    /Edit reason:/
+  );
+  assert.doesNotMatch(
+    content(html('kot', { ...document, changeReason: '' })),
+    /change-reason/
+  );
+  const removal = {
+    ...document,
+    changeNotice: false,
+    removalNotice: true,
+    removalReason: 'Only remove this item',
+  };
+  const removalHtml = content(
+    html('kot', removal, { showCancellationReason: false })
+  );
+  assert.match(removalHtml, /Edit reason: Only remove this item/);
+  assert.doesNotMatch(removalHtml, /Guest changed/);
+  assert.doesNotMatch(
+    content(html('kot', removal, { showChangeReason: false })),
+    /Edit reason:/
+  );
+  const config = structuredClone(defaultPrintConfig);
+  config.kot.showChangeReason = false;
+  assert.equal(
+    parseStoredPrintConfig(printConfigSchema.parse(config)).kot
+      .showChangeReason,
+    false
+  );
+  const legacy = structuredClone(config);
+  delete legacy.kot.showChangeReason;
+  assert.equal(
+    mergePrintConfigUpdate(legacy, config).kot.showChangeReason,
+    false
+  );
+});
+
 test('all print controls use strict booleans and actual additive defaults', () => {
   for (const kind of ['kot', 'receipt']) {
     for (const [key, fallback] of Object.entries(printVisibilityDefaults)) {

@@ -350,7 +350,15 @@ export function renderPrintDocument({
         'staff-row'
       )
     : '';
-  const metadataContent = serviceRow + dateRow + staffRow;
+  const editReason = doc.removalNotice ? doc.removalReason : doc.changeReason;
+  const changeReason =
+    kot && profile.showChangeReason && (doc.changeNotice || doc.removalNotice)
+      ? paragraph(
+          editReason ? `Edit reason: ${editReason}` : '',
+          'note change-reason'
+        )
+      : '';
+  const metadataContent = serviceRow + dateRow + staffRow + changeReason;
   const metadata = metadataContent
     ? `<section class="metadata">${metadataContent}</section>`
     : '';

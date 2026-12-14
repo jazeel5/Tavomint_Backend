@@ -1,3 +1,4 @@
+import { SESSION_IDLE_SECONDS } from './modules/auth/session-policy.js';
 import express from 'express';
 import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
@@ -56,6 +57,7 @@ export const sessionStore = new PgSession({
   pool: rawPool,
   schemaName: 'public',
   tableName: 'sessions',
+  ttl: SESSION_IDLE_SECONDS,
   createTableIfMissing: false,
   pruneSessionInterval: 60 * 15,
   errorLog: (error) =>
@@ -74,7 +76,7 @@ app.use(
       httpOnly: true,
       secure: config.production,
       sameSite: 'lax',
-      maxAge: 12 * 60 * 60 * 1000,
+      maxAge: null,
       path: '/',
     },
   })

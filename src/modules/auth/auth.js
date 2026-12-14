@@ -1,3 +1,4 @@
+import { setLoginPersistence } from './session-policy.js';
 import { companySummary } from '../companies/company-middleware.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
@@ -164,6 +165,7 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
   );
   assert(valid && user?.active, 401, 'Email or password is incorrect.');
   await regenerate(req);
+  setLoginPersistence(req.session, input.rememberMe);
   req.session.companyId = req.company.id;
   req.session.userId = user.id;
   if (req.company.isDefault && user.role === 'admin') {

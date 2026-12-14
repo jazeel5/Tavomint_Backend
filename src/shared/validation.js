@@ -232,6 +232,7 @@ export const schemas = {
     .object({
       email,
       password: existingPassword,
+      rememberMe: z.boolean().default(false),
       companySlug: z
         .string()
         .trim()
