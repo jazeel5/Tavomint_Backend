@@ -72,6 +72,7 @@ export const printVisibilityDefaults = Object.freeze({
   showItemNames: true,
   showQuantities: true,
   showItemPrices: true,
+  showItemRates: false,
   showSubtotal: true,
   showDiscount: true,
   showTax: true,
@@ -105,6 +106,16 @@ const profile = z
     // Older saved settings and clients used bold text without a separate switch.
     boldText: z.boolean().default(true),
     itemBoldText: z.boolean().optional(),
+    qrPosition: z
+      .enum([
+        'top-left',
+        'top-center',
+        'top-right',
+        'bottom-left',
+        'bottom-center',
+        'bottom-right',
+      ])
+      .default('bottom-center'),
     qrSizeMm: z.number().int().min(25).max(50).default(30),
     showLogo: z.boolean(),
     showStaff: z.boolean(),
@@ -196,6 +207,7 @@ export function mergePrintConfigUpdate(input, stored) {
       boldText: true,
       showPaymentQr: kind === 'receipt',
       qrSizeMm: 30,
+      qrPosition: 'bottom-center',
       itemBoldText:
         kind === 'kot'
           ? true

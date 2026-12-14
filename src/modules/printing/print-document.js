@@ -279,16 +279,10 @@ export function renderPrintDocument({
         printedMeals.add(item.meal.id);
         return `<div class="bill-item">${heading}${row([name, profile.showQuantities && detail(item.quantity)])}${note(item.notes)}</div>`;
       }
-      const quantityPrice = [
-        profile.showQuantities ? esc(item.quantity) : '',
-        profile.showItemPrices ? esc(money(item.unitPriceCents)) : '',
-      ]
-        .filter(Boolean)
-        .join(' × ');
-      const amounts = quantityPrice
-        ? `<div class="pair"><span>${quantityPrice}</span>${profile.showItemPrices ? `<strong>${esc(money(item.totalCents))}</strong>` : ''}</div>`
-        : '';
-      const content = name + amounts + note(item.notes);
+      const cells = `${name}${profile.showQuantities ? `<span class="bill-quantity">${esc(item.quantity)}</span>` : ''}${profile.showItemPrices && profile.showItemRates ? `<span class="bill-rate">${esc(money(item.unitPriceCents))}</span>` : ''}${profile.showItemPrices ? `<strong class="bill-amount">${esc(money(item.totalCents))}</strong>` : ''}`;
+      const content =
+        (cells ? `<div class="bill-item-row">${cells}</div>` : '') +
+        note(item.notes);
       return content ? `<div class="bill-item">${content}</div>` : '';
     })
     .join('');
@@ -308,8 +302,9 @@ export function renderPrintDocument({
     ],
     'document-heading'
   );
-  const headerContent = `${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}${profile.showRestaurantName ? `<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>` : ''}${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && profile.showGstNumber && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && profile.showChangeNotice && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && profile.showChangeNotice && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}`;
-  const header = headerContent ? `<header>${headerContent}</header>` : '';
+  const identity = `${logo ? `<img class="restaurant-logo" src="${esc(logo)}" alt="Restaurant logo">` : ''}${profile.showRestaurantName ? `<h1>${esc(issuer.restaurantName || 'Restaurant')}</h1>` : ''}${!kot && profile.showAddress ? paragraph(issuer.address) : ''}${!kot && profile.showPhone ? paragraph(issuer.phone) : ''}${!kot && profile.showGstNumber && issuer.gstNumber ? paragraph(`GSTIN: ${issuer.gstNumber}`) : ''}`;
+  const headerContent = `${sample ? '<p class="flag">SAMPLE · NOT AN ORDER</p>' : ''}${reprint ? '<p class="flag">REPRINT</p>' : ''}${heading}${kot && profile.showChangeNotice && removalNotice ? paragraph('REMOVAL NOTICE — DO NOT PREPARE', 'flag') : kot && profile.showChangeNotice && (doc.changeNotice || printItems.some((item) => item.voidedAt || item.changeAction === 'remove')) ? paragraph('UPDATED KOT', 'change-flag') : ''}${status ? paragraph(status, 'flag') : ''}`;
+
   const serviceRow = row(
     [
       profile.showTable && detail(doc.tableName, 'service-name'),
@@ -391,11 +386,15 @@ export function renderPrintDocument({
     ? `<section class="customer-details" aria-label="Customer details">${customerDetails}</section>`
     : '';
   const itemHeading =
-    kot &&
+    !kot &&
     profile.showItemHeadings &&
-    (profile.showItemNames || profile.showQuantities)
-      ? `<div class="kot-items-heading${!profile.showQuantities ? ' no-quantity' : ''}">${profile.showItemNames ? '<span>Item</span>' : ''}${profile.showQuantities ? '<span class="quantity-heading">Qty.</span>' : ''}</div>`
-      : '';
+    (profile.showItemNames || profile.showQuantities || profile.showItemPrices)
+      ? `<div class="bill-item-row bill-items-heading">${profile.showItemNames ? '<span class="item-name">Item</span>' : ''}${profile.showQuantities ? '<span class="bill-quantity">Qty</span>' : ''}${profile.showItemPrices && profile.showItemRates ? '<span class="bill-rate">Rate</span>' : ''}${profile.showItemPrices ? '<span class="bill-amount">Amount</span>' : ''}</div>`
+      : kot &&
+          profile.showItemHeadings &&
+          (profile.showItemNames || profile.showQuantities)
+        ? `<div class="kot-items-heading${!profile.showQuantities ? ' no-quantity' : ''}">${profile.showItemNames ? '<span>Item</span>' : ''}${profile.showQuantities ? '<span class="quantity-heading">Qty.</span>' : ''}</div>`
+        : '';
   const totalsContent = !kot
     ? `${profile.showSubtotal ? pair('Subtotal', money(doc.subtotalCents)) : ''}${profile.showDiscount && Number(doc.discountCents) > 0 ? pair(doc.discountType === 'percent' ? `Discount (${Number(doc.discountPercentBps || 0) / 100}%)` : 'Discount', '−' + money(doc.discountCents)) : ''}${profile.showTax ? pair('Tax', money(doc.taxCents)) : ''}${profile.showRoundOff && (doc.roundOffEnabled || doc.roundOffCents) ? pair('Round off', (Number(doc.roundOffCents) > 0 ? '+' : Number(doc.roundOffCents) < 0 ? '−' : '') + money(Math.abs(Number(doc.roundOffCents || 0)))) : ''}${profile.showTotal ? pair('TOTAL', money(doc.totalCents), 'grand-total') : ''}${profile.showCoupon && doc.couponCode ? paragraph(`Coupon: ${doc.couponCode}`) : ''}`
     : '';
@@ -420,9 +419,32 @@ export function renderPrintDocument({
   const paymentQr =
     profile.showPaymentQr &&
     receiptPaymentQr(paymentDocument, config.paymentQr, { sample });
+  const qrPosition = [
+    'top-left',
+    'top-center',
+    'top-right',
+    'bottom-left',
+    'bottom-center',
+    'bottom-right',
+  ].includes(profile.qrPosition)
+    ? profile.qrPosition
+    : 'bottom-center';
+  const qrAtTop = qrPosition.startsWith('top-');
+  const qrAlignment = qrPosition.split('-')[1];
+  // Keep a usable text column on narrow paper; never shrink the QR silently.
+  const sideBySide =
+    qrAtTop && qrAlignment !== 'center' && width - qrSizeMm >= 22;
   const qrSection = paymentQr
-    ? `<section class="payment-qr" aria-label="UPI payment QR">${paymentQr.sample || profile.showQrHeading ? paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title') : ''}${profile.showQrAmount ? (paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`${kot ? `Bill #${paymentDocument.number} · ` : ''}Amount due: ${money(paymentQr.amountCents)}`)) : ''}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${profile.showQrPayee ? paragraph(paymentQr.payeeName, 'payment-qr-recipient') : ''}${profile.showQrUpiId ? paragraph(paymentQr.upiId, 'payment-qr-upi') : ''}</section>`
+    ? `<section class="payment-qr qr-${qrAlignment}" aria-label="UPI payment QR">${paymentQr.sample || profile.showQrHeading ? paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title') : ''}${profile.showQrAmount ? (paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`${kot ? `Bill #${paymentDocument.number} · ` : ''}Amount due: ${money(paymentQr.amountCents)}`)) : ''}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${profile.showQrPayee ? paragraph(paymentQr.payeeName, 'payment-qr-recipient') : ''}${profile.showQrUpiId ? paragraph(paymentQr.upiId, 'payment-qr-upi') : ''}</section>`
     : '';
+  const headerIdentity =
+    paymentQr && qrAtTop
+      ? `<div class="header-qr header-qr-${qrAlignment}${sideBySide ? ' beside' : ' stacked'}"><div class="restaurant-identity">${identity}${sideBySide ? headerContent : ''}</div>${qrSection}</div>`
+      : identity;
+  const header =
+    headerIdentity || headerContent
+      ? `<header>${headerIdentity}${paymentQr && sideBySide ? '' : headerContent}</header>`
+      : '';
   const legacy =
     !kot &&
     !doc.invoiceIssuer &&
@@ -464,13 +486,38 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 .item-context .note{margin:0}
 .allocation{font-size:${fontSize}px}
 .bill-item{padding:0.8mm 0;break-inside:avoid}
-.bill-item .pair{margin:0.3mm 0 0}
+.receipt .items{display:grid;grid-template-columns:minmax(0,1fr)${profile.showQuantities ? ' auto' : ''}${profile.showItemPrices && profile.showItemRates ? ' auto' : ''}${profile.showItemPrices ? ' auto' : ''};column-gap:1.2mm;align-items:start}
+.receipt .bill-item,.receipt .bill-item-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1}
+.receipt .bill-item>.note,.receipt .bill-item>.details-row{grid-column:1/-1}
+.bill-item-row .item-name{grid-column:1;min-width:0;overflow-wrap:anywhere}
+.bill-quantity,.bill-rate,.bill-amount{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.bill-quantity{grid-column:${profile.showQuantities ? 2 : 1}}
+.bill-rate{grid-column:${profile.showQuantities ? 3 : 2}}
+.bill-amount{grid-column:${2 + Number(profile.showQuantities) + Number(profile.showItemPrices && profile.showItemRates)}}
+.bill-items-heading{padding:0.5mm 0;border-bottom:1px solid #000;break-after:avoid}
+.bill-items-heading .item-name{font-weight:${bodyWeight}}
 .bill-item+.bill-item,.kot-item+.kot-item{border-top:1px dashed #000}
 .totals,.payment{padding:0.65mm 0;border-bottom:2px solid #000}
 .payment-qr{text-align:center;padding:1mm 0;border-bottom:2px solid #000;break-inside:avoid}
 .payment-qr-title,.payment-qr-recipient{font-weight:${strongWeight}}
 .payment-qr-image{display:block;width:${qrSizeMm}mm;height:${qrSizeMm}mm;max-width:100%;object-fit:contain;image-rendering:pixelated;margin:0 auto;background:#fff}
 .payment-qr-upi{overflow-wrap:anywhere}
+.payment-qr.qr-left{text-align:left}
+.payment-qr.qr-right{text-align:right}
+.qr-left .payment-qr-image{margin-left:0;margin-right:auto}
+.qr-right .payment-qr-image{margin-left:auto;margin-right:0}
+.header-qr .payment-qr{border:0;padding:0}
+.header-qr.beside{display:grid;grid-template-columns:minmax(0,1fr) ${qrSizeMm}mm;gap:2mm;align-items:start}
+.header-qr.beside .restaurant-identity{text-align:left;min-width:0}
+.header-qr-right.beside .document-heading{justify-content:flex-start}
+.header-qr-left.beside .document-heading{justify-content:flex-end}
+.header-qr-left.beside{grid-template-columns:${qrSizeMm}mm minmax(0,1fr)}
+.header-qr-left.beside .payment-qr{grid-column:1;grid-row:1}
+.header-qr-left.beside .restaurant-identity{grid-column:2;text-align:right}
+.header-qr .restaurant-logo{max-width:100%}
+.header-qr.stacked .restaurant-identity{margin-bottom:0.6mm}
+.header-qr-left.stacked .restaurant-identity{text-align:right}
+.header-qr-right.stacked .restaurant-identity{text-align:left}
 .grand-total{font-size:${fontSize + 4}px;font-weight:${strongWeight};padding-top:0.65mm;border-top:2px solid #000}
 .payment-status,.flag,.change-flag{font-weight:${strongWeight}}
 .flag{border:2px solid #000;padding:0.5mm;margin:0.5mm 0}
@@ -482,5 +529,5 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 footer{text-align:center;white-space:pre-wrap;padding-top:0.75mm;font-size:${fontSize}px;font-weight:${bodyWeight}}
 strong{font-weight:${strongWeight}}
 @media print{@page{size:portrait;margin:0 ${margin}mm}html,body{display:block;width:auto;height:auto;min-height:0;margin:0;padding:0;overflow:visible}#print-document{margin:0;width:${width}mm;max-width:100%;height:auto;max-height:none;overflow:visible}}
-</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}${itemHeading || items ? `<section class="items">${itemHeading}${items}</section>` : ''}${totals}${qrSection}${footer}</main></body></html>`;
+</style></head><body><main id="print-document" class="${kind}" data-paper-width="${paperWidth}">${header}${metadata}${customer}${itemHeading || items ? `<section class="items">${itemHeading}${items}</section>` : ''}${totals}${qrAtTop ? '' : qrSection}${footer}</main></body></html>`;
 }

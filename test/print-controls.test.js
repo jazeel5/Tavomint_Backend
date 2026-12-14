@@ -283,8 +283,8 @@ test('removed, added and prepare labels toggle independently under their master'
 test('receipt financial text, notes, footer and secondary phone can be hidden individually', () => {
   const cases = [
     ['showItemNames', /Chicken biryani/],
-    ['showQuantities', />2 × /],
-    ['showItemPrices', /₹220\.00/],
+    ['showQuantities', /class="bill-quantity">2</],
+    ['showItemPrices', /₹440\.00/],
     ['showSubtotal', />Subtotal</],
     ['showDiscount', />Discount</],
     ['showTax', />Tax</],
@@ -458,4 +458,76 @@ test('profile QR toggles, sizes and text controls are independent and sample mar
     assert.match(sample, /SAMPLE — NOT FOR PAYMENT/);
     assert.match(sample, /class="payment-qr-image"/);
   }
+});
+
+test('QR positions survive old-client saves and cannot inject layout styles', () => {
+  for (const kind of ['receipt', 'kot']) {
+    assert.equal(defaultPrintConfig[kind].qrPosition, 'bottom-center');
+    for (const position of [
+      'top-left',
+      'top-center',
+      'top-right',
+      'bottom-left',
+      'bottom-center',
+      'bottom-right',
+    ]) {
+      const config = structuredClone(defaultPrintConfig);
+      config[kind].qrPosition = position;
+      assert.equal(parseStoredPrintConfig(config)[kind].qrPosition, position);
+      const oldClient = structuredClone(config);
+      delete oldClient[kind].qrPosition;
+      assert.equal(
+        mergePrintConfigUpdate(oldClient, config)[kind].qrPosition,
+        position
+      );
+      const output = content(
+        html(kind, kind === 'kot' ? ticket : bill, {
+          showPaymentQr: true,
+          qrPosition: position,
+        })
+      );
+      assert.equal((output.match(/class="payment-qr-image"/g) || []).length, 1);
+      assert.equal((output.match(/<h1>/g) || []).length, 1);
+      const top = position.startsWith('top-');
+      assert.equal(
+        output.indexOf('class="payment-qr-image"') <
+          output.indexOf('</header>'),
+        top
+      );
+      if (!top)
+        assert.ok(
+          output.indexOf('class="payment-qr-image"') >
+            output.indexOf('class="items"')
+        );
+      const settled = content(
+        html(
+          'receipt',
+          { ...bill, paymentStatus: 'paid' },
+          { qrPosition: position }
+        )
+      );
+      assert.doesNotMatch(settled, /payment-qr-image|header-qr/);
+      assert.match(settled, /<h1>Control restaurant<\/h1>/);
+    }
+    const invalid = structuredClone(defaultPrintConfig);
+    invalid[kind].qrPosition = 'top-right; color:red';
+    assert.equal(printConfigSchema.safeParse(invalid).success, false);
+  }
+});
+
+test('compact bills keep quantity and total while unit rates are optional', () => {
+  const compact = content(html('receipt', bill));
+  assert.match(compact, /class="bill-quantity">2</);
+  assert.match(compact, /class="bill-amount">₹440\.00</);
+  assert.doesNotMatch(compact, /class="bill-rate"|₹220\.00/);
+  assert.match(
+    content(html('receipt', bill, { showItemRates: true })),
+    /class="bill-rate">₹220\.00</
+  );
+  assert.doesNotMatch(
+    content(
+      html('receipt', bill, { showItemRates: true, showItemPrices: false })
+    ),
+    /class="bill-rate"|class="bill-amount"/
+  );
 });
