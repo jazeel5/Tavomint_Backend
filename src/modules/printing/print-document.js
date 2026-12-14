@@ -434,8 +434,33 @@ export function renderPrintDocument({
   // Keep a usable text column on narrow paper; never shrink the QR silently.
   const sideBySide =
     qrAtTop && qrAlignment !== 'center' && width - qrSizeMm >= 22;
+  const qrDetails = paymentQr
+    ? [
+        paymentQr.sample || profile.showQrHeading
+          ? paragraph(
+              paymentQr.sample
+                ? 'SAMPLE — NOT FOR PAYMENT'
+                : 'Scan & pay with any UPI app',
+              'payment-qr-title'
+            )
+          : '',
+        profile.showQrAmount
+          ? paymentQr.sample
+            ? paragraph('Preview only · this QR cannot make a payment.')
+            : paragraph(
+                `${kot ? `Bill #${paymentDocument.number} · ` : ''}Amount due: ${money(paymentQr.amountCents)}`
+              )
+          : '',
+        profile.showQrPayee
+          ? paragraph(paymentQr.payeeName, 'payment-qr-recipient')
+          : '',
+        profile.showQrUpiId ? paragraph(paymentQr.upiId, 'payment-qr-upi') : '',
+      ]
+        .filter(Boolean)
+        .join('')
+    : '';
   const qrSection = paymentQr
-    ? `<section class="payment-qr qr-${qrAlignment}" aria-label="UPI payment QR">${paymentQr.sample || profile.showQrHeading ? paragraph(paymentQr.sample ? 'SAMPLE — NOT FOR PAYMENT' : 'Scan & pay with any UPI app', 'payment-qr-title') : ''}${profile.showQrAmount ? (paymentQr.sample ? paragraph('Preview only · this QR cannot make a payment.') : paragraph(`${kot ? `Bill #${paymentDocument.number} · ` : ''}Amount due: ${money(paymentQr.amountCents)}`)) : ''}<img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${profile.showQrPayee ? paragraph(paymentQr.payeeName, 'payment-qr-recipient') : ''}${profile.showQrUpiId ? paragraph(paymentQr.upiId, 'payment-qr-upi') : ''}</section>`
+    ? `<section class="payment-qr qr-${qrAlignment}" aria-label="UPI payment QR"><img class="payment-qr-image" src="${paymentQr.dataUrl}" alt="${paymentQr.sample ? 'Nonpayable sample QR' : 'UPI payment QR'}">${qrDetails ? `<div class="payment-qr-details">${qrDetails}</div>` : ''}</section>`
     : '';
   const headerIdentity =
     paymentQr && qrAtTop
@@ -508,11 +533,17 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 .qr-right .payment-qr-image{margin-left:auto;margin-right:0}
 .header-qr .payment-qr{border:0;padding:0}
 .header-qr.beside{display:grid;grid-template-columns:minmax(0,1fr) ${qrSizeMm}mm;gap:2mm;align-items:start}
-.header-qr.beside .restaurant-identity{text-align:left;min-width:0}
+.header-qr.beside .restaurant-identity{text-align:left;min-width:0;grid-column:1;grid-row:1}
+.header-qr.beside .payment-qr{display:contents}
+.header-qr.beside .payment-qr-image{grid-column:2;grid-row:1}
+.header-qr.beside .payment-qr-details{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;justify-content:center;gap:0 2mm;text-align:center}
+.payment-qr-details{font-size:${Math.max(12, fontSize - 2)}px;line-height:1.2}
+.payment-qr-details>p{max-width:100%;margin:0.2mm 0}
+.payment-qr-details .payment-qr-title{flex-basis:100%}
 .header-qr-right.beside .document-heading{justify-content:flex-start}
 .header-qr-left.beside .document-heading{justify-content:flex-end}
 .header-qr-left.beside{grid-template-columns:${qrSizeMm}mm minmax(0,1fr)}
-.header-qr-left.beside .payment-qr{grid-column:1;grid-row:1}
+.header-qr-left.beside .payment-qr-image{grid-column:1;grid-row:1}
 .header-qr-left.beside .restaurant-identity{grid-column:2;text-align:right}
 .header-qr .restaurant-logo{max-width:100%}
 .header-qr.stacked .restaurant-identity{margin-bottom:0.6mm}

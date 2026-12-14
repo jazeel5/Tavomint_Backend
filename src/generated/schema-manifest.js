@@ -109,5 +109,9 @@ export default [
   {
     "name": "027_companies.sql",
     "checksum": "e865aab0053b5f6fd018077c667eef6cea072e534645a049fd7e6099bfbed62d"
+  },
+  {
+    "name": "028_menu_item_numbers.sql",
+    "checksum": "1593a97f2e292b9dfd2a1bc4eecfd3c046fe336a82e663d9b42fd3b7344636df"
   }
 ];

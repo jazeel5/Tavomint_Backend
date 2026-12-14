@@ -73,6 +73,8 @@ export async function verifyMenuOptions({ test, admin, kitchen, stock, menu }) {
       config
     );
     assert.equal(configured.shortCode, 'OPTIONS_TEST');
+    assert.ok(Number.isInteger(original.itemNumber) && original.itemNumber > 0);
+    assert.equal(configured.itemNumber, original.itemNumber);
     assert.equal(configured.variants.length, 3);
     assert.equal(configured.requiresVariant, true);
     const other = await admin.call(
