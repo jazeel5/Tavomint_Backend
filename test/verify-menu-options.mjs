@@ -47,6 +47,87 @@ export async function verifyMenuOptions({ test, admin, kitchen, stock, menu }) {
     variants: item.variants,
     addOns: item.addOns,
   });
+  await test('Menu codes can be created, edited, cleared and searched without a prefix', async () => {
+    const details = {
+      categoryId: original.categoryId,
+      name: 'Custom code check',
+      priceCents: 10000,
+      isVeg: false,
+      available: true,
+      emoji: '🍽️',
+      recipe: [],
+    };
+    const custom = await admin.call(
+      'POST',
+      '/menu-items',
+      {
+        ...details,
+        shortCode: 'cb',
+      },
+      201
+    );
+    assert.equal(custom.shortCode, 'cb');
+    const edited = await admin.call('PUT', `/menu-items/${custom.id}`, {
+      ...details,
+      shortCode: ' am ',
+    });
+    assert.equal(edited.shortCode, 'am');
+    assert.equal(edited.itemNumber, custom.itemNumber);
+    const legacyEdit = await admin.call(
+      'PUT',
+      `/menu-items/${custom.id}`,
+      details
+    );
+    assert.equal(
+      legacyEdit.shortCode,
+      'am',
+      'Omitting the field must preserve the saved code'
+    );
+    const duplicate = await admin.call(
+      'POST',
+      '/menu-items',
+      {
+        ...details,
+        shortCode: 'AM',
+      },
+      409
+    );
+    assert.match(duplicate.error.message, /menu code is already used/);
+    const other = await admin.call('POST', '/menu-items', details, 201);
+    assert.equal(other.shortCode, null, 'New items must not generate a code');
+    await admin.call(
+      'PUT',
+      `/menu-items/${other.id}`,
+      {
+        ...details,
+        shortCode: 'AM',
+      },
+      409
+    );
+    const optionsEdit = await admin.call(
+      'PUT',
+      `/menu-items/${custom.id}/options`,
+      {
+        shortCode: 'cb/Full',
+        servicePrices: {},
+        variants: [],
+        addOns: [],
+      }
+    );
+    assert.equal(optionsEdit.shortCode, 'cb/Full');
+    const reloaded = (await admin.call('GET', '/bootstrap')).menuItems.find(
+      (m) => m.id === custom.id
+    );
+    assert.equal(reloaded.shortCode, 'cb/Full');
+    const cleared = await admin.call('PUT', `/menu-items/${custom.id}`, {
+      ...details,
+      shortCode: '',
+    });
+    assert.equal(cleared.shortCode, null);
+    assert.equal(cleared.itemNumber, custom.itemNumber);
+    await admin.call('DELETE', `/menu-items/${custom.id}`);
+    await admin.call('DELETE', `/menu-items/${other.id}`);
+  });
   await test('Menu choices require management permission and validate option names and prices', async () => {
     // A saved order from before sizes were added must require reselection when
     // sent, while remaining readable for the cashier to repair it.

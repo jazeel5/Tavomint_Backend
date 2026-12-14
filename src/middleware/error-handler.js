@@ -52,7 +52,9 @@ export function errorHandler(error, req, res, next) {
     return res.status(409).json({
       error: {
         message:
-          'A record with those details already exists, or the table already has an active order.',
+          error.constraint === 'menu_items_shortcode_unique'
+            ? 'This menu code is already used by another item. Choose a different code.'
+            : 'A record with those details already exists, or the table already has an active order.',
       },
     });
   if (error.code === '23503')

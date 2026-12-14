@@ -33,6 +33,15 @@ export const servicePricesSchema = z
     delivery: cents.optional(),
   })
   .strict();
+const menuCode = z
+  .string()
+  .trim()
+  .max(24, 'Use at most 24 characters for the menu code.')
+  .refine((value) => !/[\u0000-\u001f\u007f]/.test(value), {
+    message: 'Use a single line for the menu code.',
+  })
+  .transform((value) => value || null)
+  .nullable();
 const mealChoice = z
   .object({ id, menuItemId: id, variantId: id.nullable() })
   .strict();
@@ -79,12 +88,7 @@ export const mealSelectionsSchema = z
 export const menuOptionsSchema = z
   .object({
     mealOptions: mealOptionsSchema.optional(),
-    shortCode: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z0-9_-]{1,24}$/)
-      .nullable(),
+    shortCode: menuCode,
     servicePrices: servicePricesSchema,
     variants: z
       .array(
@@ -256,6 +260,7 @@ export const schemas = {
       categoryId: id,
       kitchenId: id.optional(),
       name,
+      shortCode: menuCode.optional(),
       description: text.default(''),
       priceCents: cents,
       isVeg: z.boolean(),

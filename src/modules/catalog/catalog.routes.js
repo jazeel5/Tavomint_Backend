@@ -188,12 +188,14 @@ async function saveMenu(db, v, itemId) {
   if (itemId) {
     const current = (
       await db.query(
-        'SELECT kitchen_id FROM menu_items WHERE id=$1 AND NOT archived FOR UPDATE',
+        'SELECT kitchen_id,short_code FROM menu_items WHERE id=$1 AND NOT archived FOR UPDATE',
         [itemId]
       )
     ).rows[0];
     assert(current, 404, 'Menu item not found.');
     kitchenId ??= current.kitchen_id;
+    // Older clients omit the code when editing the item's other details.
+    if (v.shortCode === undefined) v.shortCode = current.short_code;
   }
   const kitchen = (
     await db.query(
@@ -209,7 +211,7 @@ async function saveMenu(db, v, itemId) {
   );
   if (itemId) {
     const result = await db.query(
-      'UPDATE menu_items SET category_id=$1,name=$2,description=$3,price_cents=$4,is_veg=$5,available=$6,emoji=$7,kitchen_id=$9 WHERE id=$8 AND NOT archived RETURNING id',
+      'UPDATE menu_items SET category_id=$1,name=$2,description=$3,price_cents=$4,is_veg=$5,available=$6,emoji=$7,kitchen_id=$9,short_code=$10 WHERE id=$8 AND NOT archived RETURNING id',
       [
         v.categoryId,
         v.name,
@@ -220,13 +222,14 @@ async function saveMenu(db, v, itemId) {
         v.emoji,
         itemId,
         kitchen.id,
+        v.shortCode,
       ]
     );
     assert(result.rowCount, 404, 'Menu item not found.');
     await db.query('DELETE FROM recipes WHERE menu_item_id=$1', [itemId]);
   } else {
     const result = await db.query(
-      'INSERT INTO menu_items(category_id,name,description,price_cents,is_veg,available,emoji,kitchen_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id',
+      'INSERT INTO menu_items(category_id,name,description,price_cents,is_veg,available,emoji,kitchen_id,short_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',
       [
         v.categoryId,
         v.name,
@@ -236,6 +239,7 @@ async function saveMenu(db, v, itemId) {
         v.available,
         v.emoji,
         kitchen.id,
+        v.shortCode ?? null,
       ]
     );
     itemId = result.rows[0].id;

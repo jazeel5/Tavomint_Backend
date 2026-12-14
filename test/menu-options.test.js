@@ -227,7 +227,7 @@ test('menu configuration requires unique option names, inventory rows and suppor
     ],
     addOns: [],
   };
-  assert.equal(menuOptionsSchema.parse(base).shortCode, 'RICE_1');
+  assert.equal(menuOptionsSchema.parse(base).shortCode, 'rice_1');
   for (const changed of [
     {
       ...base,
@@ -250,4 +250,43 @@ test('menu configuration requires unique option names, inventory rows and suppor
     },
   ])
     assert.equal(menuOptionsSchema.safeParse(changed).success, false);
+});
+
+test('menu codes are user-defined and preserve case in both item editors', () => {
+  const item = {
+    categoryId: menuId,
+    name: 'Chicken biriyani',
+    priceCents: 15000,
+    isVeg: false,
+    available: true,
+    emoji: '🍽️',
+  };
+  const options = { servicePrices: {}, variants: [], addOns: [] };
+  for (const [input, expected] of [
+    ['cb', 'cb'],
+    [' am ', 'am'],
+    ['CB/Full', 'CB/Full'],
+    ['Meal 1', 'Meal 1'],
+    ['10', '10'],
+    ['', null],
+    ['   ', null],
+    [null, null],
+  ]) {
+    assert.equal(
+      schemas.menu.parse({ ...item, shortCode: input }).shortCode,
+      expected
+    );
+    assert.equal(
+      menuOptionsSchema.parse({ ...options, shortCode: input }).shortCode,
+      expected
+    );
+  }
+  assert.equal(schemas.menu.parse(item).shortCode, undefined);
+  for (const shortCode of ['a'.repeat(25), 'cb\nam', 'cb\u0000am']) {
+    assert.equal(schemas.menu.safeParse({ ...item, shortCode }).success, false);
+    assert.equal(
+      menuOptionsSchema.safeParse({ ...options, shortCode }).success,
+      false
+    );
+  }
 });
