@@ -8,6 +8,10 @@ import {
 process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:1/unused';
 const { fulfillmentSchemas } =
   await import('../src/modules/fulfillment/fulfillment.routes.js');
+const { orderSearchClause } =
+  await import('../src/modules/orders/orders.repository.js');
+const { updateFulfillment } =
+  await import('../src/modules/fulfillment/fulfillment.service.js');
 
 const order = (type, fulfillment_status, extra = {}) => ({
   type,
@@ -18,6 +22,43 @@ const order = (type, fulfillment_status, extra = {}) => ({
 });
 const conflict = (error) => error.status === 409;
 const employeeId = 'ef040ddf-4b17-4662-8626-f03b1cfbcd8c';
+test('delivery completion cannot drop the assigned staff member in the same request', async () => {
+  const dispatched = order('delivery', 'out_for_delivery', {
+    fulfillment_revision: 2,
+    delivery_employee_id: employeeId,
+  });
+  const db = {
+    async query(sql) {
+      assert.match(sql, /^SELECT (pg_advisory_xact_lock|\* FROM orders)/);
+      return { rows: [dispatched] };
+    },
+  };
+  await assert.rejects(
+    updateFulfillment(
+      db,
+      'order',
+      { expectedRevision: 2, status: 'delivered', deliveryEmployeeId: null },
+      { role: 'admin' }
+    ),
+    (error) => error.status === 409 && /employee assigned/.test(error.message)
+  );
+});
+test('order references and mixed text do not broaden searches to unrelated phones', () => {
+  for (const reference of ['#42', 'Order #42', '# 0042']) {
+    const params = ['takeaway'];
+    assert.equal(orderSearchClause(params, reference), 'o.number::text=$2');
+    assert.deepEqual(params, ['takeaway', '42']);
+  }
+  const terms = [];
+  assert.doesNotMatch(orderSearchClause(terms, 'Table 2'), /regexp_replace/);
+  assert.deepEqual(terms, ['%Table 2%']);
+  const phone = [];
+  assert.match(
+    orderSearchClause(phone, '+91 (800) 555-0123'),
+    /regexp_replace\(o.customer_alternate_phone/
+  );
+  assert.equal(phone[1], '918005550123');
+});
 
 test('an order is ready only when every live kitchen batch is ready', () => {
   for (const [counts, expected] of [

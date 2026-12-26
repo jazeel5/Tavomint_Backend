@@ -75,6 +75,12 @@ export async function updateFulfillment(db, orderId, input, user) {
       409,
       'Assign an active delivery employee before dispatch.'
     );
+  if (target === 'delivered' && target !== order.fulfillment_status)
+    assert(
+      employeeId,
+      409,
+      'Keep a delivery employee assigned when marking an order delivered.'
+    );
   if (
     target !== order.fulfillment_status &&
     ['preparing', 'ready'].includes(target)

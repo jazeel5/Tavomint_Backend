@@ -20,7 +20,8 @@ export const permissionCatalog = [
     key: 'orders.manage',
     label: 'Create and edit orders',
     group: 'Orders',
-    description: 'Create, save, send, amend, cancel and transfer orders.',
+    description:
+      'Create, save, send, amend, cancel and transfer orders. Apply valid coupon codes.',
     requires: ['orders.view', 'menu.view', 'customers.manage'],
     defaultRoles: ['admin', 'manager', 'cashier', 'waiter'],
   },
@@ -35,9 +36,9 @@ export const permissionCatalog = [
   },
   {
     key: 'orders.discount',
-    label: 'Apply discounts',
+    label: 'Apply manual discounts',
     group: 'Orders',
-    description: 'Apply manual discounts and coupons to orders.',
+    description: 'Set manual percentage or fixed-amount discounts on orders.',
     requires: ['orders.manage'],
     defaultRoles: ['admin', 'manager', 'cashier'],
   },

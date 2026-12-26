@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { schemas } from '../src/shared/validation.js';
-import { amendmentTotals } from '../src/modules/orders/amendment.service.js';
+import {
+  amendmentTotals,
+  totalsAfterItemChange,
+} from '../src/modules/orders/amendment.service.js';
 
 const uuid = 'f1dbbc28-874c-4cf2-a85b-0e0fef95d0e0';
 const base = {
@@ -9,6 +12,56 @@ const base = {
   expectedUpdatedAt: '2026-12-02T12:00:00.000Z',
   additions: [{ menuItemId: uuid, quantity: 1 }],
 };
+test('item edits validate the taxed total after applying the discount', () => {
+  const order = {
+    discount_type: 'percent',
+    discount_percent_bps: 5000,
+    tax_rate_bps: 1000,
+  };
+  const items = [{ quantity: 20, unitPriceCents: 100000000 }];
+  assert.equal(amendmentTotals(order, items).totalCents, 1100000000);
+  assert.throws(
+    () => amendmentTotals({ ...order, discount_percent_bps: 0 }, items),
+    /total is too large/
+  );
+});
+
+test('appending to a coupon order recalculates the capped redemption unless split or merged', async () => {
+  const order = {
+    id: uuid,
+    coupon_code: 'TEN',
+    discount_cents: 1000,
+    tax_rate_bps: 500,
+    round_off_enabled: true,
+  };
+  const items = [{ quantity: 2, unitPriceCents: 10000 }];
+  const terms = {
+    kind: 'percent',
+    value: 1000,
+    minSubtotalCents: 0,
+    maxDiscountCents: 1500,
+  };
+  let linked = false;
+  const db = {
+    async query(sql, params) {
+      assert.deepEqual(params, [uuid]);
+      if (sql.startsWith('SELECT terms FROM coupon_redemptions'))
+        return { rows: [{ terms }] };
+      assert.match(sql, /^SELECT 1 FROM order_bill_links/);
+      return { rowCount: Number(linked) };
+    },
+  };
+  const totals = await totalsAfterItemChange(db, order, items);
+  assert.equal(totals.discountCents, 1500);
+  assert.equal(totals.taxCents, 925);
+  assert.equal(totals.totalCents, 19400);
+  linked = true;
+  assert.equal(
+    (await totalsAfterItemChange(db, order, items)).discountCents,
+    1000
+  );
+});
+
 test('item amendments require a fresh version, stable retry key and explicit removal decisions', () => {
   const valid = schemas.amendItems.parse(base);
   assert.deepEqual(valid.removals, []);

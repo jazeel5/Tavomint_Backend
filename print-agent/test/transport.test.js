@@ -57,3 +57,15 @@ test('transport distinguishes refused connection from possible partial output', 
     );
   }
 });
+test('final socket flush failure reports possible output instead of success', async () => {
+  const socket = new Socket('ok');
+  socket.end = (done) => queueMicrotask(() => done(new Error('flush failed')));
+  await assert.rejects(
+    sendToPrinter({}, [Buffer.from('hello')], {
+      connect: () => socket,
+      stripDelayMs: 0,
+    }),
+    (error) => error.bytesAttempted === 5
+  );
+  assert.equal(socket.destroyed, true);
+});

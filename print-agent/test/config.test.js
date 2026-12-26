@@ -134,6 +134,9 @@ test('untrusted cloud payloads are bounded and paths cannot escape journal', () 
     'juice'
   );
   for (const patch of [
+    { id: undefined },
+    { id: null },
+    { id: ['abc-123'] },
     { id: '../escape' },
     { html: 'x'.repeat(2 * 1024 * 1024 + 1) },
     { kind: 'exec' },

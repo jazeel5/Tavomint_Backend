@@ -270,6 +270,16 @@ export async function verifyFulfillment({
     assert.equal(delivery.fulfillmentStatus, 'new');
     assert.equal(delivery.fulfillmentImported, false);
     assert.equal(delivery.kotTickets.length, 2);
+    for (const path of ['/orders/history', '/fulfillment/orders']) {
+      const found = await admin.call(
+        'GET',
+        `${path}?search=%23${delivery.number}`
+      );
+      assert.deepEqual(
+        found.items.map((item) => item.id),
+        [delivery.id]
+      );
+    }
     await change(delivery, { status: 'out_for_delivery' }, admin, 409);
     await change(delivery, { deliveryEmployeeId: driver.id }, kitchen, 403);
     delivery = await change(delivery, { deliveryEmployeeId: driver.id });
@@ -308,7 +318,14 @@ export async function verifyFulfillment({
     assert.ok(delivery.readyAt);
     delivery = await change(delivery, { status: 'out_for_delivery' });
     assert.ok(delivery.outForDeliveryAt);
+    await change(
+      delivery,
+      { status: 'delivered', deliveryEmployeeId: null },
+      admin,
+      409
+    );
     delivery = await change(delivery, { status: 'delivered' });
+    assert.equal(delivery.deliveryEmployeeId, driver.id);
     assert.ok(delivery.fulfillmentCompletedAt);
     assert.equal(
       (await live()).items.some((row) => row.id === delivery.id),

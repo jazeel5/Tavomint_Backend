@@ -67,6 +67,30 @@ const fixtures = [
   { key: 'updated-kot', kind: 'kot', document: changed },
   { key: 'receipt', kind: 'receipt', document: receipt },
   {
+    key: 'receipt-rates',
+    kind: 'receipt',
+    rates: true,
+    document: {
+      ...receipt,
+      items: [
+        {
+          id: 'a',
+          name: 'Mutton Mandi (Full)',
+          quantity: 12,
+          unitPriceCents: 220000,
+          totalCents: 2640000,
+        },
+        {
+          id: 'b',
+          name: 'Chicken Mandi (Full)',
+          quantity: 1,
+          unitPriceCents: 80000,
+          totalCents: 80000,
+        },
+      ],
+    },
+  },
+  {
     key: 'account-qr',
     kind: 'receipt',
     document: {
@@ -161,7 +185,14 @@ const fixtures = [
     },
   },
 ];
-const cases = fixtures.flatMap((fixture) =>
+const cases = [
+  ...fixtures,
+  {
+    ...fixtures.find((item) => item.key === 'long-receipt'),
+    key: 'long-receipt-rates',
+    rates: true,
+  },
+].flatMap((fixture) =>
   [58, 80].flatMap((paperWidth) =>
     [12, 14, 16].map((fontSize) => ({
       ...fixture,
@@ -176,6 +207,7 @@ const cases = fixtures.flatMap((fixture) =>
             paperWidth,
             fontSize,
             showCustomer: true,
+            showItemRates: !!fixture.rates,
             showRemovedLabel: true,
             showPaymentQr: !!fixture.paymentQr,
             qrSizeMm: fixture.qrSizeMm ?? 30,
@@ -263,6 +295,15 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
             overflow,
             scrollWidth: root.scrollWidth,
             clientWidth: root.clientWidth,
+            receiptRows: [
+              ...root.querySelectorAll('.bill-item .bill-item-row'),
+            ].map((row) => ({
+              nameWidth: row.querySelector('.item-name').getBoundingClientRect()
+                .width,
+              amountEdge: row
+                .querySelector('.bill-amount')
+                .getBoundingClientRect().right,
+            })),
             bodyFont: getComputedStyle(document.body).fontSize,
             items,
             qr: image
@@ -285,6 +326,16 @@ if (process.env.PRINT_LAYOUT_CAPTURE) {
           fixture.key
         );
         assert.equal(geometry.bodyFont, `${fixture.fontSize}px`);
+        for (const { nameWidth, amountEdge } of geometry.receiptRows) {
+          assert.ok(
+            nameWidth >= 4 * fixture.fontSize,
+            fixture.key + ': item name squeezed'
+          );
+          assert.ok(
+            Math.abs(amountEdge - geometry.right) < 1,
+            fixture.key + ': misaligned amount'
+          );
+        }
         for (const item of geometry.items) {
           assert.equal(item.font, `${fixture.fontSize}px`);
           assert.equal(item.weight, '800');

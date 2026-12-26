@@ -149,7 +149,8 @@ export function validateJob(job) {
   const printerKey = job?.printerKey === undefined ? job?.kind : job.printerKey;
   if (
     !job ||
-    !/^[A-Za-z0-9_-]{1,100}$/.test(String(job.id)) ||
+    typeof job.id !== 'string' ||
+    !/^[A-Za-z0-9_-]{1,100}$/.test(job.id) ||
     !['kot', 'receipt'].includes(job.kind) ||
     typeof printerKey !== 'string' ||
     !printerKeyPattern.test(printerKey) ||
@@ -159,11 +160,12 @@ export function validateJob(job) {
     job.leaseToken.length > 512 ||
     typeof job.html !== 'string' ||
     Buffer.byteLength(job.html) > 2 * 1024 * 1024 ||
+    typeof job.leaseExpiresAt !== 'string' ||
     !Number.isFinite(Date.parse(job.leaseExpiresAt))
   ) {
     throw new Error(
       'The cloud returned an invalid print job. No printer data was sent.'
     );
   }
-  return { ...job, id: String(job.id), printerKey };
+  return { ...job, printerKey };
 }

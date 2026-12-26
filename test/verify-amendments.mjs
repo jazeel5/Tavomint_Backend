@@ -390,8 +390,23 @@ export async function verifyAmendments({
       usageLimit: 1,
       active: false,
     });
+    const append = {
+      items: [{ menuItemId: meal.id, quantity: 1 }],
+      idempotencyKey: randomUUID(),
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      order = await admin.call('POST', `/orders/${order.id}/items`, append);
+      assert.equal(order.subtotalCents, 48000);
+      assert.equal(order.discountCents, 4800);
+      assert.equal(
+        order.taxCents,
+        Math.round((43200 * order.taxRateBps) / 10000)
+      );
+    }
     order = await amend(order, {
-      removals: [{ itemId: order.items[0].id, restoreStock: true }],
+      removals: order.items
+        .slice(0, 2)
+        .map((item) => ({ itemId: item.id, restoreStock: true })),
       reason: 'Original coupon terms remain',
     });
     assert.equal(order.discountCents, 2400);
@@ -413,8 +428,17 @@ export async function verifyAmendments({
       reason: 'Allocate coupon bill',
       idempotencyKey: randomUUID(),
     });
+    const appended = await admin.call(
+      'POST',
+      `/orders/${split.source.id}/items`,
+      {
+        ...append,
+        idempotencyKey: randomUUID(),
+      }
+    );
+    assert.equal(appended.discountCents, split.source.discountCents);
     await amend(
-      split.source,
+      appended,
       {
         removals: [{ itemId: split.source.items[0].id, restoreStock: true }],
         additions: [{ menuItemId: meal.id, quantity: 1 }],

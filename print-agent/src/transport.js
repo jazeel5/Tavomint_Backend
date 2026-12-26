@@ -61,10 +61,14 @@ export async function sendToPrinter(
       });
       if (stripDelayMs) await delay(stripDelayMs);
     }
-    if (failure) throw failure;
+    if (failure || socket.destroyed)
+      throw failure || new Error('Printer disconnected before final flush.');
     await new Promise((resolve, reject) => {
       socket.once('error', reject);
-      socket.end(resolve);
+      socket.once('close', () =>
+        reject(new Error('Printer closed before final flush.'))
+      );
+      socket.end((error) => (error ? reject(error) : resolve()));
     });
     return { bytesAttempted };
   } catch (error) {

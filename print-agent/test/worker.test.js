@@ -44,6 +44,7 @@ function fixture() {
       calls.push('start');
       return {
         job: {
+          id: job.id,
           status: 'printing',
           leaseExpiresAt: new Date(now() + 120000).toISOString(),
         },
@@ -213,6 +214,7 @@ test('expired claim, short start lease, render error never print', async () => {
     if (failure === 'short')
       f.cloud.start = async () => ({
         job: {
+          id: f.job.id,
           status: 'printing',
           leaseExpiresAt: new Date(now() + 10000).toISOString(),
         },
@@ -224,6 +226,28 @@ test('expired claim, short start lease, render error never print', async () => {
     await f.worker.tick();
     assert.equal(f.output(), 0);
     assert.equal(f.journal.saved.get(f.job.id).status, 'failed');
+  }
+});
+test('invalid or mismatched authorizations never begin physical output', async () => {
+  for (const patch of [
+    { leaseExpiresAt: 'invalid' },
+    { leaseExpiresAt: undefined },
+    { id: 'different-job' },
+    { id: undefined },
+  ]) {
+    const f = fixture();
+    f.cloud.start = async () => ({
+      job: {
+        id: f.job.id,
+        status: 'printing',
+        leaseExpiresAt: new Date(now() + 120000).toISOString(),
+        ...patch,
+      },
+    });
+    await f.worker.tick();
+    assert.equal(f.output(), 0);
+    assert.equal(f.journal.saved.get(f.job.id).status, 'failed');
+    assert.ok(!f.journal.history.includes('writing'));
   }
 });
 test('lost start response safely reports failed because physical output never began', async () => {

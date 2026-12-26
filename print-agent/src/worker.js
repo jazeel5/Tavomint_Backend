@@ -105,8 +105,10 @@ export class PrintWorker {
         throw new Error('Print job lease expired before output started.');
       const start = await this.cloud.start(job);
       if (
-        start?.job?.status !== 'printing' ||
-        Date.parse(start.job.leaseExpiresAt) - this.now() < 70000
+        start?.job?.id !== job.id ||
+        start.job.status !== 'printing' ||
+        typeof start.job.leaseExpiresAt !== 'string' ||
+        !(Date.parse(start.job.leaseExpiresAt) - this.now() >= 70000)
       )
         throw new Error('The cloud did not grant enough time to print safely.');
     } catch (error) {

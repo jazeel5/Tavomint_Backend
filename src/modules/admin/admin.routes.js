@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { pool, transaction } from '../../db/pool.js';
+import { pool, readTransaction, transaction } from '../../db/pool.js';
 import { roles, operate } from '../auth/auth.js';
 import { id, schemas, parse } from '../../shared/validation.js';
 import { assert } from '../../shared/domain.js';
@@ -162,37 +162,39 @@ adminRouter.get('/reports', operate, async (req, res) => {
   const bounds = [from, to];
   const range =
     "o.settled_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Kolkata') AND o.settled_at < (($2::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata') AND o.payment_status='paid'";
-  const [summary, daily, top, payments, active, low, recent] =
-    await Promise.all([
-      pool.query(
+  // Read all sections at the same point in time, even as other tills settle bills.
+  const { summary, daily, top, payments, active, low, recent } =
+    await readTransaction(async (db) => {
+      const summary = await db.query(
         `SELECT COALESCE(SUM(o.total_cents),0)::bigint AS sales,count(*)::integer AS count FROM orders o WHERE ${range}`,
         bounds
-      ),
-      pool.query(
+      );
+      const daily = await db.query(
         `SELECT to_char(o.settled_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') AS date,SUM(o.total_cents)::bigint AS "salesCents",count(*)::integer AS "ordersCount" FROM orders o WHERE ${range} GROUP BY 1 ORDER BY 1`,
         bounds
-      ),
-      pool.query(
+      );
+      const top = await db.query(
         `SELECT i.name,SUM(i.quantity)::integer AS quantity,SUM(i.total_cents)::bigint AS "salesCents" FROM order_items i JOIN orders o ON o.id=i.order_id WHERE ${range} AND i.voided_at IS NULL GROUP BY i.name ORDER BY quantity DESC,"salesCents" DESC LIMIT 10`,
         bounds
-      ),
-      pool.query(
+      );
+      const payments = await db.query(
         `SELECT p.method,SUM(p.amount_cents)::bigint AS "amountCents" FROM payments p JOIN orders o ON o.id=p.order_id WHERE ${range} AND NOT p.voided GROUP BY p.method ORDER BY p.method`,
         bounds
-      ),
-      pool.query(
+      );
+      const active = await db.query(
         "SELECT count(*)::integer AS count FROM orders WHERE status IN ('open','preparing','ready')"
-      ),
-      pool.query(
+      );
+      const low = await db.query(
         'SELECT count(*)::integer AS count FROM inventory WHERE quantity<=low_stock_threshold'
-      ),
-      getOrders(pool, {
+      );
+      const recent = await getOrders(db, {
         status: 'all',
         limit: 8,
         settledFrom: from,
         settledTo: to,
-      }),
-    ]);
+      });
+      return { summary, daily, top, payments, active, low, recent };
+    });
   const sales = Number(summary.rows[0].sales),
     count = summary.rows[0].count;
   res.json({

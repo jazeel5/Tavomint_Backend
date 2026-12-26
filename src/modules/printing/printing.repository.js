@@ -139,6 +139,12 @@ function assertPrintable(kind, document, purpose = 'normal') {
       'Print the combined bill instead of a merged source bill.'
     );
 }
+async function queueIsFull(db) {
+  const { rows } = await db.query(
+    "SELECT count(*) FROM print_jobs WHERE status IN ('queued','claimed','printing')"
+  );
+  return Number(rows[0].count) >= 500;
+}
 export async function enqueuePrint(
   db,
   input,
@@ -196,17 +202,16 @@ export async function enqueuePrint(
     409,
     'Connect a restaurant print agent before sending a remote print.'
   );
-  assert(
-    Number(
-      (
-        await db.query(
-          "SELECT count(*) FROM print_jobs WHERE status IN ('queued','claimed','printing')"
-        )
-      ).rows[0].count
-    ) < 500,
-    409,
-    'The print queue is full. Check the restaurant printer before sending more jobs.'
-  );
+  // When the agent is offline no one may be polling the queue. Recover stale
+  // requests before a full queue can block a new order with automatic printing.
+  if (await queueIsFull(db)) {
+    await recoverPrintJobs(db);
+    assert(
+      !(await queueIsFull(db)),
+      409,
+      'The print queue is full. Check the restaurant printer before sending more jobs.'
+    );
+  }
   const previous = (
     await db.query(
       "SELECT id FROM print_jobs WHERE kind=$1 AND source_id=$2 AND status<>'cancelled' LIMIT 1",
@@ -565,7 +570,7 @@ export async function recoverPrintJobs(db) {
     `UPDATE print_jobs SET status='uncertain',last_error='The print agent stopped responding after printing started. Check the printer before requesting another copy.',updated_at=now() WHERE status='printing' AND lease_expires_at<=now()`
   );
   await db.query(
-    `UPDATE print_jobs SET status=CASE WHEN expires_at<=now() THEN 'cancelled' WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,agent_id=NULL,lease_token=NULL,lease_expires_at=NULL,last_error=CASE WHEN expires_at<=now() THEN 'The print request expired after 12 hours.' WHEN attempts>=3 THEN 'The print agent could not start this job after three claims.' ELSE 'The agent disconnected before printing started; safely requeued.' END,finished_at=CASE WHEN expires_at<=now() OR attempts>=3 THEN now() ELSE NULL END,updated_at=now() WHERE status='claimed' AND lease_expires_at<=now()`
+    `UPDATE print_jobs SET status=CASE WHEN expires_at<=now() THEN 'cancelled' WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,agent_id=NULL,lease_token=NULL,lease_expires_at=NULL,last_error=CASE WHEN expires_at<=now() THEN 'The print request expired after 12 hours.' WHEN attempts>=3 THEN 'The print agent could not start this job after three claims.' ELSE 'The agent disconnected before printing started; safely requeued.' END,finished_at=CASE WHEN expires_at<=now() OR attempts>=3 THEN now() ELSE NULL END,updated_at=now() WHERE status='claimed' AND (expires_at<=now() OR lease_expires_at<=now())`
   );
   await db.query(
     `UPDATE print_jobs SET status='cancelled',last_error='The print request expired after 12 hours.',updated_at=now(),finished_at=now() WHERE status='queued' AND expires_at<=now()`
@@ -669,6 +674,11 @@ export async function startPrintJob(db, agentId, id, leaseToken) {
     'This print job is no longer available to start.'
   );
   if (job.status === 'claimed') {
+    assert(
+      new Date(job.expires_at).getTime() > Date.now(),
+      409,
+      'This print request expired before printing started.'
+    );
     const document = await loadPrintSource(db, job.kind, job.source_id);
     assertPrintable(job.kind, document, job.purpose);
     assert(

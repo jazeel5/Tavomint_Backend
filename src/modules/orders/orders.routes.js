@@ -5,7 +5,6 @@ import { id, schemas, parse } from '../../shared/validation.js';
 import {
   assert,
   calculateBillTotals,
-  orderDiscount,
   assertStatusTransition,
   assertPayments,
 } from '../../shared/domain.js';
@@ -40,7 +39,7 @@ import {
   touchFulfillment,
 } from '../fulfillment/fulfillment-state.js';
 import { syncOrderFromKots } from '../kitchen/kitchen.repository.js';
-import { amendOrderItems } from './amendment.service.js';
+import { amendOrderItems, totalsAfterItemChange } from './amendment.service.js';
 export const ordersRouter = Router();
 ordersRouter.get('/', async (req, res) => {
   const status = req.query.status || 'active';
@@ -407,18 +406,10 @@ ordersRouter.post('/:id/items', serve, async (req, res) => {
       400,
       'An order can contain at most 500 item lines.'
     );
-    const totals = calculateBillTotals(
-      [...existing, ...items],
-      orderDiscount(order),
-      order.tax_rate_bps,
-      {
-        taxAdjustmentCents:
-          order.discount_type === 'percent'
-            ? 0
-            : order.tax_adjustment_cents || 0,
-        roundOffEnabled: order.round_off_enabled || false,
-      }
-    );
+    const totals = await totalsAfterItemChange(db, order, [
+      ...existing,
+      ...items,
+    ]);
     await consumeStock(db, orderId, quantities, req.user.id);
     const itemIds = await insertItems(db, orderId, items);
     // Automatic KOT printing reads the updated bill balance for its payment QR.

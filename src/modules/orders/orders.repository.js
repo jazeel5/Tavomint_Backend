@@ -126,6 +126,41 @@ export async function orderEvent(db, user, orderId, action, details = {}) {
     [orderId, user.id, user.name, action, JSON.stringify(details)]
   );
 }
+// Match the displayed order reference exactly. Only phone-shaped queries
+// should also match stripped phone digits (e.g. "Table 2" is not a phone).
+export function orderSearchClause(
+  params,
+  search,
+  { deliveryStaff = false } = {}
+) {
+  const reference = /^(?:order\s*)?#\s*(\d+)$/i.exec(search);
+  if (reference) {
+    params.push(reference[1].replace(/^0+(?=\d)/, ''));
+    return `o.number::text=$${params.length}`;
+  }
+  params.push('%' + search.replace(/[\\%_]/g, '\\$&') + '%');
+  const pos = `$${params.length}`;
+  const fields = [
+    'number::text',
+    'customer_name',
+    'customer_phone',
+    'customer_alternate_phone',
+    'table_name',
+    'notes',
+  ];
+  if (deliveryStaff) fields.push('delivery_employee_name');
+  const matches = fields.map((field) => `o.${field} ILIKE ${pos}`);
+  if (/^[\d\s+().-]+$/.test(search) && /\d/.test(search)) {
+    params.push(search.replace(/\D/g, ''));
+    const phonePos = `$${params.length}`;
+    matches.push(
+      `strpos(regexp_replace(o.customer_phone,'[^0-9]','','g'),${phonePos})>0`,
+      `strpos(regexp_replace(o.customer_alternate_phone,'[^0-9]','','g'),${phonePos})>0`
+    );
+  }
+  return '(' + matches.join(' OR ') + ')';
+}
+
 export async function getOrderHistory(db, filters, customerId) {
   const params = [],
     clauses = [];
@@ -153,20 +188,7 @@ export async function getOrderHistory(db, filters, customerId) {
       "o.created_at < ((?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')",
       filters.to
     );
-  if (filters.search) {
-    params.push('%' + filters.search.replace(/[\\%_]/g, '\\$&') + '%');
-    const pos = `$${params.length}`;
-    const phoneDigits = filters.search.replace(/\D/g, '');
-    let phoneMatch = '';
-    if (phoneDigits) {
-      params.push(phoneDigits);
-      const phonePos = `$${params.length}`;
-      phoneMatch = ` OR strpos(regexp_replace(o.customer_phone,'[^0-9]','','g'),${phonePos})>0 OR strpos(regexp_replace(o.customer_alternate_phone,'[^0-9]','','g'),${phonePos})>0`;
-    }
-    clauses.push(
-      `(o.number::text ILIKE ${pos} OR o.customer_name ILIKE ${pos} OR o.customer_phone ILIKE ${pos} OR o.customer_alternate_phone ILIKE ${pos} OR o.table_name ILIKE ${pos} OR o.notes ILIKE ${pos}${phoneMatch})`
-    );
-  }
+  if (filters.search) clauses.push(orderSearchClause(params, filters.search));
   const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
   const total = Number(
     (await db.query(`SELECT count(*) AS count FROM orders o ${where}`, params))

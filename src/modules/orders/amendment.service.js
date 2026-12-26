@@ -25,11 +25,8 @@ export function amendmentTotals(
   activeItems,
   { couponTerms, hasRemovals = false } = {}
 ) {
-  const subtotal = calculateTotals(
-    activeItems,
-    0,
-    order.tax_rate_bps
-  ).subtotalCents;
+  // Only the final, discounted bill needs to fit the tax-inclusive total.
+  const subtotal = calculateTotals(activeItems, 0, 0).subtotalCents;
   let discount = manualDiscountCents(subtotal, orderDiscount(order));
   if (couponTerms) {
     assert(
@@ -94,6 +91,18 @@ async function redeemedCouponTerms(db, order, hasRemovals) {
     return null;
   }
   return redemption.terms;
+}
+
+// Appending items and editing a KOT both change the same bill. Reuse the
+// original redemption snapshot without consuming a second coupon use.
+export async function totalsAfterItemChange(
+  db,
+  order,
+  activeItems,
+  hasRemovals = false
+) {
+  const couponTerms = await redeemedCouponTerms(db, order, hasRemovals);
+  return amendmentTotals(order, activeItems, { couponTerms, hasRemovals });
 }
 
 async function removeLineStock(
@@ -277,8 +286,8 @@ export async function amendOrderItems(db, orderId, input, user) {
     400,
     'An order can contain at most 500 active dish lines.'
   );
-  const couponTerms = await redeemedCouponTerms(db, order, removed.length > 0);
-  const totals = amendmentTotals(
+  const totals = await totalsAfterItemChange(
+    db,
     order,
     [
       ...remaining.map((line) => ({
@@ -287,7 +296,7 @@ export async function amendOrderItems(db, orderId, input, user) {
       })),
       ...prepared.items,
     ],
-    { couponTerms, hasRemovals: removed.length > 0 }
+    removed.length > 0
   );
   await removeLineStock(
     db,

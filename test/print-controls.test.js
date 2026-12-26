@@ -515,6 +515,29 @@ test('QR positions survive old-client saves and cannot inject layout styles', ()
   }
 });
 
+test('combo headings and contents honor quantity and name visibility independently', () => {
+  const meal = { id: 'combo', isCombo: true, name: 'Mandi duo', quantity: 2 };
+  const combo = {
+    ...bill,
+    items: bill.items.map((item) => ({ ...item, meal })),
+  };
+  const printed = (options) => content(html('receipt', combo, options));
+  assert.match(printed({}), /2 × Mandi duo/);
+  const hiddenQuantity = printed({ showQuantities: false });
+  assert.match(hiddenQuantity, /Mandi duo/);
+  assert.doesNotMatch(hiddenQuantity, /2 × Mandi duo/);
+  assert.doesNotMatch(printed({ showItemNames: false }), /Mandi duo/);
+  assert.doesNotMatch(
+    printed({
+      showItemNames: false,
+      showItemPrices: false,
+      showQuantities: false,
+      showNotes: false,
+    }),
+    /class="bill-item"/
+  );
+});
+
 test('compact bills keep quantity and total while unit rates are optional', () => {
   const compact = content(html('receipt', bill));
   assert.match(compact, /class="bill-quantity">2</);

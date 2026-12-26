@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { transaction, readTransaction } from '../../db/pool.js';
 import { roles } from '../auth/auth.js';
 import { id, parse } from '../../shared/validation.js';
-import { getOrders } from '../orders/orders.repository.js';
+import { getOrders, orderSearchClause } from '../orders/orders.repository.js';
 import {
   fulfillmentStates,
   liveFulfillmentStates,
@@ -94,19 +94,10 @@ export async function listFulfillmentOrders(db, query) {
       "o.created_at < ((?::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata')",
       query.to
     );
-  if (query.search) {
-    params.push('%' + query.search.replace(/[\\%_]/g, '\\$&') + '%');
-    const pos = `$${params.length}`,
-      digits = query.search.replace(/\D/g, '');
-    let phone = '';
-    if (digits) {
-      params.push(digits);
-      phone = ` OR strpos(regexp_replace(o.customer_phone,'[^0-9]','','g'),$${params.length})>0 OR strpos(regexp_replace(o.customer_alternate_phone,'[^0-9]','','g'),$${params.length})>0`;
-    }
+  if (query.search)
     clauses.push(
-      `(o.number::text ILIKE ${pos} OR o.customer_name ILIKE ${pos} OR o.customer_phone ILIKE ${pos} OR o.customer_alternate_phone ILIKE ${pos} OR o.table_name ILIKE ${pos} OR o.delivery_employee_name ILIKE ${pos} OR o.notes ILIKE ${pos}${phone})`
+      orderSearchClause(params, query.search, { deliveryStaff: true })
     );
-  }
   const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
   const counts = (
     await db.query(

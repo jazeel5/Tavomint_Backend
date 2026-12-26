@@ -729,6 +729,55 @@ export async function verifyPrinting({
       409
     );
   });
+  await test('A valid lease cannot extend the expiry of an unstarted print request', async () => {
+    const source = await newOrder(),
+      job = (await enqueue(source)).job;
+    const claim = (await machine(agentA, '/claim', { instanceId: instanceA }))
+      .job;
+    assert.equal(claim.id, job.id);
+    await appPool.query(
+      "UPDATE print_jobs SET expires_at=now()-interval '1 second' WHERE id=$1",
+      [job.id]
+    );
+    await machine(
+      agentA,
+      `/jobs/${job.id}/start`,
+      { leaseToken: claim.leaseToken },
+      409
+    );
+    assert.equal(
+      (await machine(agentA, '/claim', { instanceId: instanceA })).job,
+      null
+    );
+    assert.equal((await currentJob(job.id)).status, 'cancelled');
+  });
+  await test('An offline queue full of expired requests recovers on enqueue', async () => {
+    const source = await newOrder(),
+      label = `expired queue ${randomUUID()}`;
+    try {
+      await appPool.query(
+        `INSERT INTO print_jobs(kind,source_id,source_label,request_key,request_fingerprint,html,paper_width,printer_key,expires_at)
+         SELECT 'receipt',$1::uuid,$2,gen_random_uuid(),'test','<main>test</main>',80,'receipt',now()-interval '1 second'
+         FROM generate_series(1,500)`,
+        [source.id, label]
+      );
+      const job = (await enqueue(source)).job;
+      assert.equal(
+        (
+          await appPool.query(
+            "SELECT count(*)::integer AS total FROM print_jobs WHERE source_label=$1 AND status='cancelled'",
+            [label]
+          )
+        ).rows[0].total,
+        500
+      );
+      await admin.call('POST', `/printing/jobs/${job.id}/cancel`, {});
+    } finally {
+      await appPool.query('DELETE FROM print_jobs WHERE source_label=$1', [
+        label,
+      ]);
+    }
+  });
   await test('Print snapshots cannot be mutated and old completed payloads are pruned without losing history', async () => {
     await assert.rejects(
       appPool.query("UPDATE print_jobs SET html='tampered' WHERE id=$1", [

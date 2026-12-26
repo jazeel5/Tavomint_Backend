@@ -13,12 +13,50 @@ export const escapePrintHtml = (value) =>
       ]
   );
 
-const money = (cents) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: 2,
-  }).format(Number(cents || 0) / 100);
+const inr = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+});
+const money = (cents) => inr.format(Number(cents || 0) / 100);
+
+// Rate and amount columns share their widest values across all rows. Reserve
+// enough space for a readable name or put it above the numeric row. Even the
+// latter can overflow narrow paper for very large Indian-grouped amounts.
+function priceLayout(items, profile, widthMm, fontSize) {
+  if (!profile.showItemPrices) return '';
+  let qty = 3,
+    rate = 4,
+    amount = 7; // Include Qty, Rate and Amount headings.
+  const units = (cents) => {
+    const text = money(cents);
+    return text.length - (text.match(/[.,]/g) || []).length / 2;
+  };
+  for (const item of items) {
+    if (
+      item.meal?.isCombo ||
+      (item.isComplimentary && !profile.showComplimentary)
+    )
+      continue;
+    qty = Math.max(qty, String(item.quantity).length);
+    if (profile.showItemRates)
+      rate = Math.max(rate, units(item.unitPriceCents));
+    amount = Math.max(amount, units(item.totalCents));
+  }
+  // Arial tabular figures are about 0.56 em. Allow for bold and font fallback.
+  const numericEm =
+    0.6 *
+    (amount +
+      (profile.showItemRates ? rate : 0) +
+      (profile.showQuantities ? qty : 0));
+  const gaps =
+    1 + Number(profile.showQuantities) + Number(profile.showItemRates);
+  const usablePx = ((widthMm - 1.2 * gaps) * 96) / 25.4;
+  if (usablePx >= (numericEm + 4) * fontSize) return '';
+  const size = Math.min(fontSize, Math.floor(usablePx / numericEm));
+  return `.receipt .bill-item-row .item-name{grid-column:1/-1}
+.receipt .bill-item-row :is(.bill-quantity,.bill-rate,.bill-amount){font-size:${size}px}`;
+}
 const human = (value) => String(value || '').replaceAll('_', ' ');
 const stamp = (value) => {
   const date = new Date(value);
@@ -267,7 +305,11 @@ export function renderPrintDocument({
           ? row(
               [
                 profile.showItemNames &&
-                  detail(`${item.meal.quantity} × ${item.meal.name}`),
+                  detail(
+                    profile.showQuantities
+                      ? `${item.meal.quantity} × ${item.meal.name}`
+                      : item.meal.name
+                  ),
                 profile.showItemPrices &&
                   detail(
                     money(group.reduce((sum, line) => sum + line.totalCents, 0))
@@ -277,7 +319,11 @@ export function renderPrintDocument({
             )
           : '';
         printedMeals.add(item.meal.id);
-        return `<div class="bill-item">${heading}${row([name, profile.showQuantities && detail(item.quantity)])}${note(item.notes)}</div>`;
+        const content =
+          heading +
+          row([name, profile.showQuantities && detail(item.quantity)]) +
+          note(item.notes);
+        return content ? `<div class="bill-item">${content}</div>` : '';
       }
       const cells = `${name}${profile.showQuantities ? `<span class="bill-quantity">${esc(item.quantity)}</span>` : ''}${profile.showItemPrices && profile.showItemRates ? `<span class="bill-rate">${esc(money(item.unitPriceCents))}</span>` : ''}${profile.showItemPrices ? `<strong class="bill-amount">${esc(money(item.totalCents))}</strong>` : ''}`;
       const content =
@@ -521,6 +567,7 @@ p{margin:0.35mm 0;white-space:pre-wrap}
 .bill-amount{grid-column:${2 + Number(profile.showQuantities) + Number(profile.showItemPrices && profile.showItemRates)}}
 .bill-items-heading{padding:0.5mm 0;border-bottom:1px solid #000;break-after:avoid}
 .bill-items-heading .item-name{font-weight:${bodyWeight}}
+${kot ? '' : priceLayout(printItems, profile, width, fontSize)}
 .bill-item+.bill-item,.kot-item+.kot-item{border-top:1px dashed #000}
 .totals,.payment{padding:0.65mm 0;border-bottom:2px solid #000}
 .payment-qr{text-align:center;padding:1mm 0;border-bottom:2px solid #000;break-inside:avoid}
